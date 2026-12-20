@@ -73,8 +73,10 @@ class MainActivity : Activity() {
     // A quick self-check so you can see what is missing without reading logs.
     private fun refreshInfo() {
         val modelOk = (assets.list("model")?.size ?: 0) > 0
-        info.text = "phase 2: wake word (Vosk)\n\n" +
-            "speech model: ${if (modelOk) "inside app" else "MISSING"}"
+        val last = getSharedPreferences("luna", MODE_PRIVATE).getString("last_command", "") ?: ""
+        info.text = "phase 3: wake word + command\n\n" +
+            "speech model: ${if (modelOk) "inside app" else "MISSING"}\n\n" +
+            "last command heard:\n${if (last.isEmpty()) "(none yet)" else last}"
     }
 
     private fun startLuna() {

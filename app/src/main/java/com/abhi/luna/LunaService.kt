@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.IBinder
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.util.Log
+import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
@@ -17,23 +19,28 @@ import org.vosk.android.SpeechService
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
-// A "foreground service" is a background worker that Android lets keep running
-// because it shows a notification. This is how Luna stays awake 24/7.
+// Luna's always-on background worker (a "foreground service").
 //
-// Wake word with Vosk: we give the recognizer a tiny vocabulary, only the word
-// "luna" plus "[unk]" (= anything else). So it only has to decide "is this Luna or not?"
-class LunaService : Service(), RecognitionListener {
+// Two stages, one after the other:
+//   1. WAKE    - listen only for the word "luna" (tiny vocabulary, cheap).
+//   2. COMMAND - after the buzz, listen for ONE command with the full English
+//                vocabulary (up to 10 seconds), turn it into text, then go back to WAKE.
+class LunaService : Service() {
 
+    private enum class Mode { IDLE, WAKE, COMMAND }
+
+    @Volatile private var mode = Mode.IDLE
     private var model: Model? = null
     private var recognizer: Recognizer? = null
     private var speechService: SpeechService? = null
+    private var started = false
+    private var lastCommand = ""
 
-    @Volatile private var stopped = false
-    private var triggered = false // so one "Luna" buzzes only once
+    // All microphone switching happens on this one background thread, one job at a time.
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,38 +53,28 @@ class LunaService : Service(), RecognitionListener {
             startForeground(NOTIF_ID, first)
         }
 
-        if (speechService == null && !starting) {
-            starting = true
-            stopped = false
-            // Loading the model is slow, so do it away from the main thread.
-            Thread { startListening() }.start()
+        if (!started) {
+            started = true
+            lastCommand = getSharedPreferences("luna", MODE_PRIVATE).getString("last_command", "") ?: ""
+            worker.execute { loadModelThenWake() }
         }
         return START_STICKY // if Android kills us, ask it to restart us
     }
 
-    private fun startListening() {
+    // ---------------- loading ----------------
+
+    private fun loadModelThenWake() {
         try {
             updateNotification("Loading speech model... (first start takes a while)")
             val modelDir = prepareModel()
-            if (stopped) return
-
-            val m = Model(modelDir.absolutePath)
-            val r = Recognizer(m, 16000.0f, "[\"luna\", \"[unk]\"]")
-            val s = SpeechService(r, 16000.0f)
-            model = m
-            recognizer = r
-            speechService = s
-            s.startListening(this)
-            updateNotification("Listening for \"Luna\"")
+            model = Model(modelDir.absolutePath)
+            startWake()
         } catch (e: Exception) {
-            // Shows the real reason in the notification, so you can tell me.
             updateNotification("Error: ${e.message}")
-        } finally {
-            starting = false
         }
     }
 
-    // The model lives inside the APK. Vosk needs it as normal files,
+    // The model lives inside the APK. Vosk needs normal files,
     // so on the first start we copy it into the app's private storage.
     private fun prepareModel(): File {
         val target = File(filesDir, "vosk-model")
@@ -109,65 +106,156 @@ class LunaService : Service(), RecognitionListener {
         }
     }
 
-    // ---- Vosk calls these while it listens ----
+    // ---------------- stage switching (always run on `worker`) ----------------
 
-    override fun onPartialResult(hypothesis: String?) {
-        // Partial = "what I think I'm hearing right now". Fast, so we use it.
-        if (!triggered && hypothesis?.contains("luna") == true) {
-            triggered = true
-            onWakeWord()
-        }
-    }
-
-    override fun onResult(hypothesis: String?) {
-        // A full sentence just finished. Backup check, then get ready for the next "Luna".
-        if (!triggered && hypothesis?.contains("luna") == true) {
-            onWakeWord()
-        }
-        triggered = false
-    }
-
-    override fun onFinalResult(hypothesis: String?) {
-        triggered = false
-    }
-
-    override fun onError(exception: Exception?) {
-        updateNotification("Error: ${exception?.message}")
-    }
-
-    override fun onTimeout() {}
-
-    // The moment Luna hears her name.
-    private fun onWakeWord() {
-        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        updateNotification("Heard \"Luna\" at $time")
-        buzz()
-        // Phase 3 will start listening for your command right here.
-    }
-
-    private fun buzz() {
-        val vibrator = getSystemService(Vibrator::class.java)
-        vibrator?.vibrate(VibrationEffect.createOneShot(150, VibrationEffect.DEFAULT_AMPLITUDE))
-    }
-
-    override fun onDestroy() {
-        stopped = true
+    private fun startWake() {
         try {
-            speechService?.stop()
-            speechService?.shutdown()
-            recognizer?.close()
-            model?.close()
+            stopListening()
+            val m = model ?: return
+            val r = Recognizer(m, 16000.0f, "[\"luna\", \"[unk]\"]") // only "luna" or "anything else"
+            val s = SpeechService(r, 16000.0f)
+            recognizer = r
+            speechService = s
+            mode = Mode.WAKE
+            s.startListening(wakeListener)
+            val extra = if (lastCommand.isNotEmpty()) "  |  last: $lastCommand" else ""
+            updateNotification("Listening for \"Luna\"$extra")
         } catch (e: Exception) {
-            // ignore: we are shutting down anyway
+            updateNotification("Error: ${e.message}")
+        }
+    }
+
+    private fun startCommand() {
+        try {
+            stopListening()
+            val m = model ?: return
+            val r = Recognizer(m, 16000.0f) // full vocabulary this time
+            val s = SpeechService(r, 16000.0f)
+            recognizer = r
+            speechService = s
+            mode = Mode.COMMAND
+            s.startListening(commandListener, 10000) // give up after 10 seconds
+            updateNotification("Listening... say your command")
+        } catch (e: Exception) {
+            updateNotification("Error: ${e.message}")
+        }
+    }
+
+    // Safely releases the microphone and the recognizer.
+    private fun stopListening() {
+        mode = Mode.IDLE
+        try {
+            speechService?.cancel()
+            speechService?.shutdown()
+        } catch (e: Exception) {
+            // ignore
+        }
+        try {
+            recognizer?.close()
+        } catch (e: Exception) {
+            // ignore
         }
         speechService = null
         recognizer = null
+    }
+
+    // ---------------- stage 1: wake word ----------------
+
+    private val wakeListener = object : RecognitionListener {
+        override fun onPartialResult(hypothesis: String?) = checkForLuna(hypothesis)
+        override fun onResult(hypothesis: String?) = checkForLuna(hypothesis)
+        override fun onFinalResult(hypothesis: String?) {}
+        override fun onError(exception: Exception?) {
+            updateNotification("Error: ${exception?.message}")
+        }
+        override fun onTimeout() {}
+    }
+
+    private fun checkForLuna(hypothesis: String?) {
+        if (mode != Mode.WAKE) return
+        if (hypothesis?.contains("luna") == true) {
+            mode = Mode.IDLE // so we don't trigger twice
+            buzzOnce()       // "I'm listening, say your command"
+            worker.execute { startCommand() }
+        }
+    }
+
+    // ---------------- stage 2: the command ----------------
+
+    private val commandListener = object : RecognitionListener {
+        override fun onPartialResult(hypothesis: String?) {
+            if (mode != Mode.COMMAND) return
+            val t = textOf(hypothesis, "partial")
+            if (t.isNotBlank()) updateNotification("Hearing: $t")
+        }
+
+        override fun onResult(hypothesis: String?) = finishCommand(textOf(hypothesis, "text"))
+        override fun onFinalResult(hypothesis: String?) = finishCommand(textOf(hypothesis, "text"))
+
+        override fun onError(exception: Exception?) {
+            updateNotification("Error: ${exception?.message}")
+        }
+
+        override fun onTimeout() {
+            if (mode != Mode.COMMAND) return
+            mode = Mode.IDLE
+            worker.execute { startWake() }
+        }
+    }
+
+    private fun finishCommand(text: String) {
+        if (mode != Mode.COMMAND) return
+        if (text.isBlank()) return // silence so far, keep waiting (until the 10 s limit)
+        mode = Mode.IDLE
+        buzzTwice() // "got it"
+        lastCommand = text
+        getSharedPreferences("luna", MODE_PRIVATE).edit()
+            .putString("last_command", text)
+            .putLong("last_time", System.currentTimeMillis())
+            .apply()
+        onCommand(text)
+        worker.execute { startWake() }
+    }
+
+    // >>> Phase 4 will plug in here: send `text` to freellmapi and run the action. <<<
+    private fun onCommand(text: String) {
+        Log.i("Luna", "Command heard: $text")
+    }
+
+    // Vosk gives answers like {"text" : "open youtube"} - this pulls out the words.
+    private fun textOf(json: String?, key: String): String =
+        try {
+            JSONObject(json ?: "{}").optString(key, "")
+        } catch (e: Exception) {
+            ""
+        }
+
+    // ---------------- feedback ----------------
+
+    private fun buzzOnce() {
+        val v = getSystemService(Vibrator::class.java)
+        v?.vibrate(VibrationEffect.createOneShot(150, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    private fun buzzTwice() {
+        val v = getSystemService(Vibrator::class.java)
+        v?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 80, 80, 80), -1))
+    }
+
+    override fun onDestroy() {
+        mode = Mode.IDLE
+        worker.shutdownNow()
+        stopListening()
+        try {
+            model?.close()
+        } catch (e: Exception) {
+            // ignore
+        }
         model = null
-        starting = false
         super.onDestroy()
     }
 
-    // ---- notification helpers ----
+    // ---------------- notification helpers ----------------
 
     private fun createNotificationChannel() {
         val channel = NotificationChannel(CHANNEL_ID, "Luna", NotificationManager.IMPORTANCE_LOW)
@@ -190,6 +278,5 @@ class LunaService : Service(), RecognitionListener {
     companion object {
         private const val CHANNEL_ID = "luna_channel"
         private const val NOTIF_ID = 1
-        @Volatile private var starting = false
     }
 }
