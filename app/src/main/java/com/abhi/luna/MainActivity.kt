@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -81,6 +83,23 @@ class MainActivity : Activity() {
             setOnClickListener { testBrain() }
         }
 
+        // Opens Android's accessibility list, where you switch Luna on.
+        val accessButton = Button(this).apply {
+            text = "TURN ON ACCESSIBILITY"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+
+        // Android 13+ greys out accessibility for apps you installed yourself.
+        // This opens Luna's App info page, where the "Allow restricted settings" option lives.
+        val appInfoButton = Button(this).apply {
+            text = "OPEN LUNA APP INFO"
+            setOnClickListener {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                )
+            }
+        }
+
         val startButton = Button(this).apply {
             text = "START LUNA"
             setOnClickListener { startLuna() }
@@ -101,6 +120,8 @@ class MainActivity : Activity() {
         root.addView(saveButton)
         root.addView(testInput)
         root.addView(testButton)
+        root.addView(appInfoButton)
+        root.addView(accessButton)
         root.addView(startButton)
         root.addView(stopButton)
 
@@ -156,16 +177,25 @@ class MainActivity : Activity() {
         val modelOk = (assets.list("model")?.size ?: 0) > 0
         val lastCmd = prefs.getString("last_command", "") ?: ""
         val lastAct = prefs.getString("last_action", "") ?: ""
-        info.text = "phase 4: brain\n\n" +
+        val accessOn = LunaAccessibilityService.instance != null
+        info.text = "phase 5: actions\n\n" +
             "speech model: ${if (modelOk) "inside app" else "MISSING"}\n" +
-            "key saved: ${if ((prefs.getString("api_key", "") ?: "").isEmpty()) "NO" else "yes"}\n\n" +
+            "key saved: ${if ((prefs.getString("api_key", "") ?: "").isEmpty()) "NO" else "yes"}\n" +
+            "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n\n" +
             "last command heard:\n${if (lastCmd.isEmpty()) "(none yet)" else lastCmd}\n\n" +
             "brain answered:\n${if (lastAct.isEmpty()) "(none yet)" else lastAct}"
     }
 
     private fun startLuna() {
         saveSettings()
-        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        // Microphone is essential. The rest are for the things Luna can do
+        // (contacts, calls, SMS). If you deny one, only that ability stops working.
+        val needed = mutableListOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.CALL_PHONE,
+            Manifest.permission.SEND_SMS
+        )
         if (Build.VERSION.SDK_INT >= 33) needed.add(Manifest.permission.POST_NOTIFICATIONS)
 
         val missing = needed.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }

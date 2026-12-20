@@ -232,8 +232,21 @@ class LunaService : Service() {
                 getSharedPreferences("luna", MODE_PRIVATE).edit()
                     .putString("last_action", "$summary  [${a.millis} ms]")
                     .apply()
-                updateNotification("\"$text\" -> $summary")
-                // >>> Phase 5 will plug in here: actually DO the action. <<<
+                // Phase 5: actually DO the action.
+                try {
+                    val result = Executor.run(applicationContext, a)
+                    getSharedPreferences("luna", MODE_PRIVATE).edit()
+                        .putString("last_action", "$summary  =>  $result  [${a.millis} ms]")
+                        .apply()
+                    updateNotification("\"$text\" -> $result")
+                } catch (e: Exception) {
+                    Log.e("Luna", "Could not do it", e)
+                    getSharedPreferences("luna", MODE_PRIVATE).edit()
+                        .putString("last_action", "$summary  =>  FAILED: ${e.message}")
+                        .apply()
+                    updateNotification("Couldn't do it: ${e.message}")
+                    buzzLong()
+                }
             } catch (e: Exception) {
                 Log.e("Luna", "Brain error", e)
                 getSharedPreferences("luna", MODE_PRIVATE).edit()
