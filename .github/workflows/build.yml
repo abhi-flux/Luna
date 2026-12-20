@@ -18,6 +18,16 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # The speech model is ~40 MB, too big to keep in your repo.
+      # So the build robot downloads it fresh and tucks it inside the app.
+      - name: Download the Vosk speech model
+        run: |
+          curl -L -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          unzip -q model.zip
+          mkdir -p app/src/main/assets
+          mv vosk-model-small-en-us-0.15 app/src/main/assets/model
+          ls app/src/main/assets/model
+
       - name: Install Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:

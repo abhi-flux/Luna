@@ -3,3 +3,5 @@ build/
 local.properties
 .idea/
 *.iml
+# The speech model is downloaded by the GitHub build, never stored in the repo
+app/src/main/assets/model/

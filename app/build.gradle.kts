@@ -11,8 +11,13 @@ android {
         applicationId = "com.abhi.luna"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
+
+        // Only include phone CPU types (keeps the APK smaller)
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     compileOptions {
@@ -25,4 +30,8 @@ android {
     }
 }
 
-// No libraries needed for Phase 1. We will add them (wake word, speech) later.
+dependencies {
+    // Vosk: free, offline speech recognition. No account or key needed.
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
+    implementation("com.alphacephei:vosk-android:0.3.47")
+}
