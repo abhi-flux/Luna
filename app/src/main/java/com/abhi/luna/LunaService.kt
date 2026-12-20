@@ -42,6 +42,9 @@ class LunaService : Service() {
     // All microphone switching happens on this one background thread, one job at a time.
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
 
+    // Asking the brain takes a few seconds, so it gets its own thread.
+    private val brainExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -217,9 +220,29 @@ class LunaService : Service() {
         worker.execute { startWake() }
     }
 
-    // >>> Phase 4 will plug in here: send `text` to freellmapi and run the action. <<<
+    // Phase 4: ask the brain (freellmapi) what the words mean.
+    // Runs on its own thread so Luna can go back to listening right away.
     private fun onCommand(text: String) {
         Log.i("Luna", "Command heard: $text")
+        brainExecutor.execute {
+            try {
+                val a = Brain.askWithPrefs(this, text)
+                val summary = "${a.action} ${a.params}"
+                Log.i("Luna", "Brain says: $summary (${a.millis} ms)")
+                getSharedPreferences("luna", MODE_PRIVATE).edit()
+                    .putString("last_action", "$summary  [${a.millis} ms]")
+                    .apply()
+                updateNotification("\"$text\" -> $summary")
+                // >>> Phase 5 will plug in here: actually DO the action. <<<
+            } catch (e: Exception) {
+                Log.e("Luna", "Brain error", e)
+                getSharedPreferences("luna", MODE_PRIVATE).edit()
+                    .putString("last_action", "ERROR: ${e.message}")
+                    .apply()
+                updateNotification("Brain error: ${e.message}")
+                buzzLong() // "something went wrong"
+            }
+        }
     }
 
     // Vosk gives answers like {"text" : "open youtube"} - this pulls out the words.
@@ -242,9 +265,15 @@ class LunaService : Service() {
         v?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 80, 80, 80), -1))
     }
 
+    private fun buzzLong() {
+        val v = getSystemService(Vibrator::class.java)
+        v?.vibrate(VibrationEffect.createOneShot(600, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
     override fun onDestroy() {
         mode = Mode.IDLE
         worker.shutdownNow()
+        brainExecutor.shutdownNow()
         stopListening()
         try {
             model?.close()

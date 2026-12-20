@@ -2,48 +2,83 @@ package com.abhi.luna
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 // The screen you see when you open Luna.
-// It asks for permissions and starts/stops the background service (LunaService).
+// Top: status. Middle: settings for the brain (freellmapi). Bottom: start/stop buttons.
 class MainActivity : Activity() {
 
     private lateinit var info: TextView
+    private lateinit var keyInput: EditText
+    private lateinit var urlInput: EditText
+    private lateinit var modelInput: EditText
+    private lateinit var testInput: EditText
+
+    private val prefs by lazy { getSharedPreferences("luna", Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0B0B0F"))
-            fitsSystemWindows = true
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(48, 48, 48, 48)
         }
 
         val title = TextView(this).apply {
             text = "LUNA"
-            textSize = 48f
+            textSize = 40f
             setTextColor(Color.parseColor("#FFD400"))
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
         }
 
         info = TextView(this).apply {
-            textSize = 14f
+            textSize = 13f
             setTextColor(Color.parseColor("#8A8A99"))
             typeface = Typeface.MONOSPACE
-            gravity = Gravity.CENTER
-            setPadding(0, 32, 0, 32)
+            setPadding(0, 24, 0, 24)
+        }
+
+        keyInput = field("freellmapi key (freellmapi-...)").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString("api_key", ""))
+        }
+        urlInput = field("address").apply {
+            setText(prefs.getString("base_url", "http://127.0.0.1:3001"))
+        }
+        modelInput = field("model (auto = let freellmapi choose)").apply {
+            setText(prefs.getString("model", "auto"))
+        }
+
+        val saveButton = Button(this).apply {
+            text = "SAVE SETTINGS"
+            setOnClickListener {
+                saveSettings()
+                info.text = "settings saved"
+            }
+        }
+
+        testInput = field("type a command to test the brain").apply {
+            setText("turn on the torch")
+        }
+
+        val testButton = Button(this).apply {
+            text = "TEST BRAIN"
+            setOnClickListener { testBrain() }
         }
 
         val startButton = Button(this).apply {
@@ -60,9 +95,31 @@ class MainActivity : Activity() {
 
         root.addView(title)
         root.addView(info)
+        root.addView(keyInput)
+        root.addView(urlInput)
+        root.addView(modelInput)
+        root.addView(saveButton)
+        root.addView(testInput)
+        root.addView(testButton)
         root.addView(startButton)
         root.addView(stopButton)
-        setContentView(root)
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0B0F"))
+            fitsSystemWindows = true
+            addView(root)
+        }
+        setContentView(scroll)
+    }
+
+    // A dark-styled text box.
+    private fun field(hintText: String) = EditText(this).apply {
+        hint = hintText
+        setTextColor(Color.WHITE)
+        setHintTextColor(Color.parseColor("#5A5A66"))
+        typeface = Typeface.MONOSPACE
+        textSize = 14f
+        isSingleLine = true
     }
 
     override fun onResume() {
@@ -70,16 +127,44 @@ class MainActivity : Activity() {
         refreshInfo()
     }
 
-    // A quick self-check so you can see what is missing without reading logs.
+    private fun saveSettings() {
+        prefs.edit()
+            .putString("api_key", keyInput.text.toString().trim())
+            .putString("base_url", urlInput.text.toString().trim())
+            .putString("model", modelInput.text.toString().trim().ifEmpty { "auto" })
+            .apply()
+    }
+
+    // Sends the typed text to the brain and shows the answer + how long it took.
+    private fun testBrain() {
+        saveSettings()
+        info.text = "asking the brain..."
+        val text = testInput.text.toString()
+        Thread {
+            val result = try {
+                val a = Brain.askWithPrefs(this, text)
+                "action: ${a.action}\nparams: ${a.params}\ntime: ${a.millis} ms"
+            } catch (e: Exception) {
+                "ERROR: ${e.message}"
+            }
+            runOnUiThread { info.text = result }
+        }.start()
+    }
+
+    // A quick self-check so you can see what is going on without reading logs.
     private fun refreshInfo() {
         val modelOk = (assets.list("model")?.size ?: 0) > 0
-        val last = getSharedPreferences("luna", MODE_PRIVATE).getString("last_command", "") ?: ""
-        info.text = "phase 3: wake word + command\n\n" +
-            "speech model: ${if (modelOk) "inside app" else "MISSING"}\n\n" +
-            "last command heard:\n${if (last.isEmpty()) "(none yet)" else last}"
+        val lastCmd = prefs.getString("last_command", "") ?: ""
+        val lastAct = prefs.getString("last_action", "") ?: ""
+        info.text = "phase 4: brain\n\n" +
+            "speech model: ${if (modelOk) "inside app" else "MISSING"}\n" +
+            "key saved: ${if ((prefs.getString("api_key", "") ?: "").isEmpty()) "NO" else "yes"}\n\n" +
+            "last command heard:\n${if (lastCmd.isEmpty()) "(none yet)" else lastCmd}\n\n" +
+            "brain answered:\n${if (lastAct.isEmpty()) "(none yet)" else lastAct}"
     }
 
     private fun startLuna() {
+        saveSettings()
         val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) needed.add(Manifest.permission.POST_NOTIFICATIONS)
 

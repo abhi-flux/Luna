@@ -3,6 +3,8 @@
 
     <!-- Hear you -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Talk to freellmapi on this phone (localhost) -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Needed to keep Luna running in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -13,6 +15,7 @@
 
     <application
         android:label="Luna"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
