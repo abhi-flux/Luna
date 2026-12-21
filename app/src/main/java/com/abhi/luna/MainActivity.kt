@@ -19,7 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-// The screen you see when you open Luna.
+// The screen you see when you open Alfred.
 // Top: status. Middle: settings for the brain (freellmapi). Bottom: start/stop buttons.
 class MainActivity : Activity() {
 
@@ -41,7 +41,7 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "LUNA"
+            text = "ALFRED"
             textSize = 40f
             setTextColor(Color.parseColor("#FFD400"))
             typeface = Typeface.MONOSPACE
@@ -83,16 +83,16 @@ class MainActivity : Activity() {
             setOnClickListener { testBrain() }
         }
 
-        // Opens Android's accessibility list, where you switch Luna on.
+        // Opens Android's accessibility list, where you switch Alfred on.
         val accessButton = Button(this).apply {
             text = "TURN ON ACCESSIBILITY"
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
 
         // Android 13+ greys out accessibility for apps you installed yourself.
-        // This opens Luna's App info page, where the "Allow restricted settings" option lives.
+        // This opens Alfred's App info page, where the "Allow restricted settings" option lives.
         val appInfoButton = Button(this).apply {
-            text = "OPEN LUNA APP INFO"
+            text = "OPEN ALFRED APP INFO"
             setOnClickListener {
                 startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
@@ -100,7 +100,7 @@ class MainActivity : Activity() {
             }
         }
 
-        // Phase 7: choose how Luna listens to commands.
+        // Phase 7: choose how Alfred listens to commands.
         val engineButton = Button(this).apply {
             text = engineLabel()
             setOnClickListener {
@@ -126,21 +126,21 @@ class MainActivity : Activity() {
         }
 
         val startButton = Button(this).apply {
-            text = "START LUNA"
+            text = "START ALFRED"
             setOnClickListener { startLuna() }
         }
 
         val stopButton = Button(this).apply {
-            text = "STOP LUNA"
+            text = "STOP ALFRED"
             setOnClickListener {
                 Reliability.setWanted(this@MainActivity, false) // you chose to stop: no reboot reminder
                 stopService(Intent(this@MainActivity, LunaService::class.java))
             }
         }
 
-        // Phase 6: lets Android know it must not freeze Luna to save battery.
+        // Phase 6: lets Android know it must not freeze Alfred to save battery.
         val batteryButton = Button(this).apply {
-            text = "ALLOW LUNA IN BACKGROUND"
+            text = "ALLOW ALFRED IN BACKGROUND"
             setOnClickListener {
                 Reliability.requestBatteryExemption(this@MainActivity)
             }
@@ -190,7 +190,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshInfo()
-        // Opened by tapping the "Luna is asleep" notification after a reboot: start Luna now.
+        // Opened by tapping the "Alfred is asleep" notification after a reboot: start Alfred now.
         if (intent?.getBooleanExtra("autostart", false) == true) {
             intent.removeExtra("autostart")
             startLuna()
@@ -232,7 +232,7 @@ class MainActivity : Activity() {
             "key saved: ${if ((prefs.getString("api_key", "") ?: "").isEmpty()) "NO" else "yes"}\n" +
             "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n" +
             "command listening: ${if (prefs.getString("engine", "google") == "google") "Google (en-IN)" else "Vosk offline"}\n" +
-            "background allowed: ${if (Reliability.isBatteryExempt(this)) "yes" else "NO (tap ALLOW LUNA IN BACKGROUND)"}\n\n" +
+            "background allowed: ${if (Reliability.isBatteryExempt(this)) "yes" else "NO (tap ALLOW ALFRED IN BACKGROUND)"}\n\n" +
             "last wake check:\n${prefs.getString("wake_debug", "(none yet)")}\n\n" +
             "last command heard:\n${if (lastCmd.isEmpty()) "(none yet)" else lastCmd}\n\n" +
             "brain answered:\n${if (lastAct.isEmpty()) "(none yet)" else lastAct}"
@@ -240,7 +240,7 @@ class MainActivity : Activity() {
 
     private fun startLuna() {
         saveSettings()
-        // Microphone is essential. The rest are for the things Luna can do
+        // Microphone is essential. The rest are for the things Alfred can do
         // (contacts, calls, SMS). If you deny one, only that ability stops working.
         val needed = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
@@ -268,12 +268,12 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             launchService()
         } else {
-            info.text = "Microphone permission was denied.\nLuna cannot hear you without it."
+            info.text = "Microphone permission was denied.\nAlfred cannot hear you without it."
         }
     }
 
     private fun launchService() {
-        Reliability.setWanted(this, true) // remember Luna should be on (used after reboot)
+        Reliability.setWanted(this, true) // remember Alfred should be on (used after reboot)
         startForegroundService(Intent(this, LunaService::class.java))
     }
 }

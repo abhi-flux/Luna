@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_description">Lets Luna open apps and tap buttons (like Send in WhatsApp) when you ask her to. Luna does not read or store what is on your screen.</string>
+    <string name="accessibility_description">Lets Alfred open apps and tap buttons (like Send in WhatsApp) when you ask him to. Alfred does not read or store what is on your screen.</string>
 </resources>

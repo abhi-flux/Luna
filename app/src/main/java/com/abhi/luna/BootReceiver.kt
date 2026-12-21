@@ -8,9 +8,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-// Runs by itself after the phone reboots (or after Luna is updated).
+// Runs by itself after the phone reboots (or after Alfred is updated).
 // Android 15 does NOT allow a microphone service to start from boot,
-// so instead we show a notification. One tap on it restarts Luna.
+// so instead we show a notification. One tap on it restarts Alfred.
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(ctx: Context, intent: Intent) {
@@ -20,7 +20,7 @@ class BootReceiver : BroadcastReceiver() {
 
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel("luna_boot", "Luna restart", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel("luna_boot", "Alfred restart", NotificationManager.IMPORTANCE_HIGH)
         )
 
         val open = Intent(ctx, MainActivity::class.java)
@@ -32,8 +32,8 @@ class BootReceiver : BroadcastReceiver() {
 
         val n = Notification.Builder(ctx, "luna_boot")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Luna is asleep")
-            .setContentText("Tap to wake Luna up")
+            .setContentTitle("Alfred is asleep")
+            .setContentText("Tap to wake Alfred up")
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()

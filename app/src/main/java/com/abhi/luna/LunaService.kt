@@ -28,10 +28,10 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-// Luna's always-on background worker (a "foreground service").
+// Alfred's always-on background worker (a "foreground service").
 //
 // Two stages, one after the other:
-//   1. WAKE    - listen only for the word "luna" (tiny vocabulary, cheap).
+//   1. WAKE    - listen only for the word "alfred" (tiny vocabulary, cheap).
 //   2. COMMAND - after the buzz, listen for ONE command with the full English
 //                vocabulary (up to 10 seconds), turn it into text, then go back to WAKE.
 class LunaService : Service() {
@@ -78,7 +78,7 @@ class LunaService : Service() {
         } catch (e: Exception) {
             // Android 14/15 refuses to start a microphone service from the background
             // (for example when the system tries to restart us). Don't crash: stop quietly.
-            // Opening the app (or tapping the "Luna is asleep" notification) starts her again.
+            // Opening the app (or tapping the "Alfred is asleep" notification) starts him again.
             Log.e("Luna", "Cannot start in background: ${e.message}")
             stopSelf()
             return START_NOT_STICKY
@@ -146,8 +146,8 @@ class LunaService : Service() {
         try {
             stopListening()
             val m = model ?: return
-            // "luna" plus look-alike DECOY words. Without decoys, every noise gets forced
-            // to "luna". With decoys, sounds like "lunar" or "lunch" land on the decoy instead.
+            // "alfred" plus look-alike DECOY words. Without decoys, every noise gets forced
+            // to "alfred". With decoys, sounds like "fred" or "offered" land on the decoy instead.
             val r = Recognizer(m, 16000.0f, WAKE_GRAMMAR)
             r.setWords(true) // also give us confidence and timing for every word
             val s = SpeechService(r, 16000.0f)
@@ -156,7 +156,7 @@ class LunaService : Service() {
             mode = Mode.WAKE
             s.startListening(wakeListener)
             val extra = if (lastCommand.isNotEmpty()) "  |  last: $lastCommand" else ""
-            updateNotification("Listening for \"Luna\"$extra")
+            updateNotification("Listening for \"Alfred\"$extra")
         } catch (e: Exception) {
             updateNotification("Error: ${e.message}")
         }
@@ -268,7 +268,7 @@ class LunaService : Service() {
             destroyGoogle()
             if (mode != Mode.COMMAND) return
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                // You said nothing (or it was not understood): just go back to waiting for "Luna".
+                // You said nothing (or it was not understood): just go back to waiting for "Alfred".
                 mode = Mode.IDLE
                 worker.execute { startWake() }
             } else {
@@ -311,8 +311,8 @@ class LunaService : Service() {
         override fun onTimeout() {}
     }
 
-    // Wakes Luna only if ALL of these are true:
-    //  - the whole phrase was exactly the single word "luna" (not "luna" inside a sentence)
+    // Wakes Alfred only if ALL of these are true:
+    //  - the whole phrase was exactly the single word "alfred" (not "alfred" inside a sentence)
     //  - the word was confident enough (stricter while a video/music is playing)
     //  - the word lasted a natural length (not a click, not "lu ... na")
     //  - it has been at least 2 seconds since the last wake
@@ -320,7 +320,7 @@ class LunaService : Service() {
         if (mode != Mode.WAKE) return
         val json = try { JSONObject(hypothesis ?: "{}") } catch (e: Exception) { return }
         val text = json.optString("text", "").trim()
-        if (!text.contains("luna")) return // nothing to judge
+        if (!text.contains("alfred")) return // nothing to judge
 
         val words = json.optJSONArray("result")
         var conf = 0.0
@@ -342,7 +342,7 @@ class LunaService : Service() {
         val sinceLast = System.currentTimeMillis() - lastWakeAt
 
         val reason = when {
-            text != "luna" || words == null || words.length() != 1 -> "not only the word luna"
+            text != "alfred" || words == null || words.length() != 1 -> "not only the word alfred"
             conf < need -> "confidence too low"
             dur < 0.2 || dur > 1.3 -> "odd word length"
             sinceLast < 2000 -> "too soon after last wake"
@@ -401,7 +401,7 @@ class LunaService : Service() {
     }
 
     // Phase 4: ask the brain (freellmapi) what the words mean.
-    // Runs on its own thread so Luna can go back to listening right away.
+    // Runs on its own thread so Alfred can go back to listening right away.
     private fun onCommand(text: String, brainInput: String = text) {
         Log.i("Luna", "Command heard: $text")
         brainExecutor.execute {
@@ -488,13 +488,13 @@ class LunaService : Service() {
     // ---------------- notification helpers ----------------
 
     private fun createNotificationChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "Luna", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL_ID, "Alfred", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     private fun buildNotification(text: String): Notification =
         Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Luna")
+            .setContentTitle("Alfred")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
@@ -509,7 +509,7 @@ class LunaService : Service() {
         private const val CHANNEL_ID = "luna_channel"
         private const val NOTIF_ID = 1
         private const val WAKE_GRAMMAR =
-            "[\"luna\", \"lunar\", \"lunch\", \"tuna\", \"loona\", \"lena\", \"lina\", \"nuna\", " +
-                "\"moon\", \"look\", \"you\", \"new\", \"no\", \"lu\", \"na\", \"[unk]\"]"
+            "[\"alfred\", \"alfredo\", \"alfie\", \"fred\", \"alfa\", \"alford\", \"offered\", " +
+                "\"afraid\", \"all\", \"red\", \"free\", \"for\", \"[unk]\"]"
     }
 }
