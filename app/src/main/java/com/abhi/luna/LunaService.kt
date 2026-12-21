@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -43,6 +44,7 @@ class LunaService : Service() {
     private var speechService: SpeechService? = null
     private var started = false
     private var lastCommand = ""
+    @Volatile private var lastWakeAt = 0L
     private var wakeLock: PowerManager.WakeLock? = null
 
     // Google speech recognizer (used for commands). It must be used on the main thread.
@@ -144,7 +146,10 @@ class LunaService : Service() {
         try {
             stopListening()
             val m = model ?: return
-            val r = Recognizer(m, 16000.0f, "[\"luna\", \"[unk]\"]") // only "luna" or "anything else"
+            // "luna" plus look-alike DECOY words. Without decoys, every noise gets forced
+            // to "luna". With decoys, sounds like "lunar" or "lunch" land on the decoy instead.
+            val r = Recognizer(m, 16000.0f, WAKE_GRAMMAR)
+            r.setWords(true) // also give us confidence and timing for every word
             val s = SpeechService(r, 16000.0f)
             recognizer = r
             speechService = s
@@ -295,8 +300,9 @@ class LunaService : Service() {
 
     // ---------------- stage 1: wake word ----------------
 
+    // Only FINAL results count (after you stop talking), never half-heard guesses.
     private val wakeListener = object : RecognitionListener {
-        override fun onPartialResult(hypothesis: String?) = checkForLuna(hypothesis)
+        override fun onPartialResult(hypothesis: String?) {}
         override fun onResult(hypothesis: String?) = checkForLuna(hypothesis)
         override fun onFinalResult(hypothesis: String?) {}
         override fun onError(exception: Exception?) {
@@ -305,12 +311,56 @@ class LunaService : Service() {
         override fun onTimeout() {}
     }
 
+    // Wakes Luna only if ALL of these are true:
+    //  - the whole phrase was exactly the single word "luna" (not "luna" inside a sentence)
+    //  - the word was confident enough (stricter while a video/music is playing)
+    //  - the word lasted a natural length (not a click, not "lu ... na")
+    //  - it has been at least 2 seconds since the last wake
     private fun checkForLuna(hypothesis: String?) {
         if (mode != Mode.WAKE) return
-        if (hypothesis?.contains("luna") == true) {
-            mode = Mode.IDLE // so we don't trigger twice
-            worker.execute { startCommand() }
+        val json = try { JSONObject(hypothesis ?: "{}") } catch (e: Exception) { return }
+        val text = json.optString("text", "").trim()
+        if (!text.contains("luna")) return // nothing to judge
+
+        val words = json.optJSONArray("result")
+        var conf = 0.0
+        var dur = 0.0
+        if (words != null && words.length() == 1) {
+            val w = words.getJSONObject(0)
+            conf = w.optDouble("conf", 0.0)
+            dur = w.optDouble("end", 0.0) - w.optDouble("start", 0.0)
         }
+
+        val prefs = getSharedPreferences("luna", MODE_PRIVATE)
+        val base = when (prefs.getString("wake_sens", "normal")) {
+            "strict" -> 0.90
+            "loose" -> 0.50
+            else -> 0.75
+        }
+        val playing = (getSystemService(AUDIO_SERVICE) as AudioManager).isMusicActive
+        val need = if (playing) minOf(0.98, base + 0.15) else base
+        val sinceLast = System.currentTimeMillis() - lastWakeAt
+
+        val reason = when {
+            text != "luna" || words == null || words.length() != 1 -> "not only the word luna"
+            conf < need -> "confidence too low"
+            dur < 0.2 || dur > 1.3 -> "odd word length"
+            sinceLast < 2000 -> "too soon after last wake"
+            else -> ""
+        }
+        val accepted = reason.isEmpty()
+
+        prefs.edit().putString(
+            "wake_debug",
+            "heard \"$text\"  conf ${"%.2f".format(conf)} (need ${"%.2f".format(need)})  " +
+                "len ${"%.2f".format(dur)}s  media=${if (playing) "yes" else "no"}\n" +
+                if (accepted) "=> WOKE" else "=> ignored: $reason"
+        ).apply()
+
+        if (!accepted) return
+        lastWakeAt = System.currentTimeMillis()
+        mode = Mode.IDLE // so we don't trigger twice
+        worker.execute { startCommand() }
     }
 
     // ---------------- stage 2: the command ----------------
@@ -458,5 +508,8 @@ class LunaService : Service() {
     companion object {
         private const val CHANNEL_ID = "luna_channel"
         private const val NOTIF_ID = 1
+        private const val WAKE_GRAMMAR =
+            "[\"luna\", \"lunar\", \"lunch\", \"tuna\", \"loona\", \"lena\", \"lina\", \"nuna\", " +
+                "\"moon\", \"look\", \"you\", \"new\", \"no\", \"lu\", \"na\", \"[unk]\"]"
     }
 }

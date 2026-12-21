@@ -111,6 +111,20 @@ class MainActivity : Activity() {
             }
         }
 
+        // Phase 8: how picky the wake word is. Strict = fewer false wakes, loose = easier to wake.
+        val wakeButton = Button(this).apply {
+            text = wakeLabel()
+            setOnClickListener {
+                val next = when (prefs.getString("wake_sens", "normal")) {
+                    "strict" -> "normal"
+                    "normal" -> "loose"
+                    else -> "strict"
+                }
+                prefs.edit().putString("wake_sens", next).apply()
+                text = wakeLabel()
+            }
+        }
+
         val startButton = Button(this).apply {
             text = "START LUNA"
             setOnClickListener { startLuna() }
@@ -144,6 +158,7 @@ class MainActivity : Activity() {
         root.addView(accessButton)
         root.addView(batteryButton)
         root.addView(engineButton)
+        root.addView(wakeButton)
         root.addView(startButton)
         root.addView(stopButton)
 
@@ -154,6 +169,9 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
     }
+
+    private fun wakeLabel() =
+        "WAKE WORD: " + (prefs.getString("wake_sens", "normal") ?: "normal").uppercase() + " (tap to change)"
 
     private fun engineLabel() =
         if (prefs.getString("engine", "google") == "google") "LISTENING: GOOGLE (accurate, needs internet)"
@@ -215,6 +233,7 @@ class MainActivity : Activity() {
             "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n" +
             "command listening: ${if (prefs.getString("engine", "google") == "google") "Google (en-IN)" else "Vosk offline"}\n" +
             "background allowed: ${if (Reliability.isBatteryExempt(this)) "yes" else "NO (tap ALLOW LUNA IN BACKGROUND)"}\n\n" +
+            "last wake check:\n${prefs.getString("wake_debug", "(none yet)")}\n\n" +
             "last command heard:\n${if (lastCmd.isEmpty()) "(none yet)" else lastCmd}\n\n" +
             "brain answered:\n${if (lastAct.isEmpty()) "(none yet)" else lastAct}"
     }
