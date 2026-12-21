@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
@@ -38,6 +39,7 @@ class LunaService : Service() {
     private var speechService: SpeechService? = null
     private var started = false
     private var lastCommand = ""
+    private var wakeLock: PowerManager.WakeLock? = null
 
     // All microphone switching happens on this one background thread, one job at a time.
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
@@ -50,14 +52,26 @@ class LunaService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createNotificationChannel()
         val first = buildNotification("Starting...")
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIF_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(NOTIF_ID, first)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, first)
+            }
+        } catch (e: Exception) {
+            // Android 14/15 refuses to start a microphone service from the background
+            // (for example when the system tries to restart us). Don't crash: stop quietly.
+            // Opening the app (or tapping the "Luna is asleep" notification) starts her again.
+            Log.e("Luna", "Cannot start in background: ${e.message}")
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (!started) {
             started = true
+            // Keep the CPU awake so listening continues with the screen off.
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "luna:listen").apply { acquire() }
             lastCommand = getSharedPreferences("luna", MODE_PRIVATE).getString("last_command", "") ?: ""
             worker.execute { loadModelThenWake() }
         }
@@ -294,6 +308,12 @@ class LunaService : Service() {
             // ignore
         }
         model = null
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (e: Exception) {
+            // ignore
+        }
+        wakeLock = null
         super.onDestroy()
     }
 

@@ -108,7 +108,16 @@ class MainActivity : Activity() {
         val stopButton = Button(this).apply {
             text = "STOP LUNA"
             setOnClickListener {
+                Reliability.setWanted(this@MainActivity, false) // you chose to stop: no reboot reminder
                 stopService(Intent(this@MainActivity, LunaService::class.java))
+            }
+        }
+
+        // Phase 6: lets Android know it must not freeze Luna to save battery.
+        val batteryButton = Button(this).apply {
+            text = "ALLOW LUNA IN BACKGROUND"
+            setOnClickListener {
+                Reliability.requestBatteryExemption(this@MainActivity)
             }
         }
 
@@ -122,6 +131,7 @@ class MainActivity : Activity() {
         root.addView(testButton)
         root.addView(appInfoButton)
         root.addView(accessButton)
+        root.addView(batteryButton)
         root.addView(startButton)
         root.addView(stopButton)
 
@@ -146,6 +156,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshInfo()
+        // Opened by tapping the "Luna is asleep" notification after a reboot: start Luna now.
+        if (intent?.getBooleanExtra("autostart", false) == true) {
+            intent.removeExtra("autostart")
+            startLuna()
+        }
     }
 
     private fun saveSettings() {
@@ -178,10 +193,11 @@ class MainActivity : Activity() {
         val lastCmd = prefs.getString("last_command", "") ?: ""
         val lastAct = prefs.getString("last_action", "") ?: ""
         val accessOn = LunaAccessibilityService.instance != null
-        info.text = "phase 5: actions\n\n" +
+        info.text = "phase 6: reliability\n\n" +
             "speech model: ${if (modelOk) "inside app" else "MISSING"}\n" +
             "key saved: ${if ((prefs.getString("api_key", "") ?: "").isEmpty()) "NO" else "yes"}\n" +
-            "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n\n" +
+            "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n" +
+            "background allowed: ${if (Reliability.isBatteryExempt(this)) "yes" else "NO (tap ALLOW LUNA IN BACKGROUND)"}\n\n" +
             "last command heard:\n${if (lastCmd.isEmpty()) "(none yet)" else lastCmd}\n\n" +
             "brain answered:\n${if (lastAct.isEmpty()) "(none yet)" else lastAct}"
     }
@@ -221,6 +237,7 @@ class MainActivity : Activity() {
     }
 
     private fun launchService() {
+        Reliability.setWanted(this, true) // remember Luna should be on (used after reboot)
         startForegroundService(Intent(this, LunaService::class.java))
     }
 }
