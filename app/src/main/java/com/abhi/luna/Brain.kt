@@ -98,7 +98,9 @@ object Brain {
         val now = SimpleDateFormat("EEEE HH:mm", Locale.ENGLISH).format(Date())
         return """
 You are the command parser inside Luna, a voice assistant on an Android phone.
-The user's words come from offline speech recognition, so they may contain small mistakes (for example "a m" for "AM", "to" for "two"). Work out what the user means.
+The user's words come from speech recognition and often contain mistakes: the user speaks Indian English (sometimes mixing Hindi words), and the recognizer mishears words, numbers, names and app names (for example "a m" for "AM", "to" for "two", "tore" for "torch", "you tube" for "YouTube", "what's up" for "WhatsApp", "kaul" for "call").
+The input is either one sentence, or a numbered list of alternatives from the recognizer (best guess first). Use ALL the alternatives together to decide what the user most likely said, then act on that. Prefer the command that fits one of the actions below over a literal reading.
+Keep message text as the user most likely said it, but fix obvious recognition errors.
 
 Reply with ONE JSON object only. No explanation, no markdown, no extra text.
 Format: {"action": "<name>", "params": { ... }}

@@ -100,6 +100,17 @@ class MainActivity : Activity() {
             }
         }
 
+        // Phase 7: choose how Luna listens to commands.
+        val engineButton = Button(this).apply {
+            text = engineLabel()
+            setOnClickListener {
+                val now = prefs.getString("engine", "google")
+                prefs.edit().putString("engine", if (now == "google") "vosk" else "google").apply()
+                text = engineLabel()
+                refreshInfo()
+            }
+        }
+
         val startButton = Button(this).apply {
             text = "START LUNA"
             setOnClickListener { startLuna() }
@@ -132,6 +143,7 @@ class MainActivity : Activity() {
         root.addView(appInfoButton)
         root.addView(accessButton)
         root.addView(batteryButton)
+        root.addView(engineButton)
         root.addView(startButton)
         root.addView(stopButton)
 
@@ -142,6 +154,10 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
     }
+
+    private fun engineLabel() =
+        if (prefs.getString("engine", "google") == "google") "LISTENING: GOOGLE (accurate, needs internet)"
+        else "LISTENING: VOSK (offline, less accurate)"
 
     // A dark-styled text box.
     private fun field(hintText: String) = EditText(this).apply {
@@ -197,6 +213,7 @@ class MainActivity : Activity() {
             "speech model: ${if (modelOk) "inside app" else "MISSING"}\n" +
             "key saved: ${if ((prefs.getString("api_key", "") ?: "").isEmpty()) "NO" else "yes"}\n" +
             "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n" +
+            "command listening: ${if (prefs.getString("engine", "google") == "google") "Google (en-IN)" else "Vosk offline"}\n" +
             "background allowed: ${if (Reliability.isBatteryExempt(this)) "yes" else "NO (tap ALLOW LUNA IN BACKGROUND)"}\n\n" +
             "last command heard:\n${if (lastCmd.isEmpty()) "(none yet)" else lastCmd}\n\n" +
             "brain answered:\n${if (lastAct.isEmpty()) "(none yet)" else lastAct}"

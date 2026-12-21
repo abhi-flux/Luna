@@ -7,10 +7,14 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Log
 import org.json.JSONObject
 import org.vosk.Model
@@ -40,6 +44,17 @@ class LunaService : Service() {
     private var started = false
     private var lastCommand = ""
     private var wakeLock: PowerManager.WakeLock? = null
+
+    // Google speech recognizer (used for commands). It must be used on the main thread.
+    private val main = Handler(Looper.getMainLooper())
+    private var googleRec: SpeechRecognizer? = null
+    private val googleTimeout = Runnable {
+        destroyGoogle()
+        if (mode == Mode.COMMAND) {
+            mode = Mode.IDLE
+            worker.execute { startWake() }
+        }
+    }
 
     // All microphone switching happens on this one background thread, one job at a time.
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
@@ -142,7 +157,16 @@ class LunaService : Service() {
         }
     }
 
+    // Picks the listening engine for the command: Google (accurate) or Vosk (offline fallback).
     private fun startCommand() {
+        if (engineIsGoogle()) startGoogleCommand() else startVoskCommand()
+    }
+
+    private fun engineIsGoogle(): Boolean =
+        getSharedPreferences("luna", MODE_PRIVATE).getString("engine", "google") == "google" &&
+            SpeechRecognizer.isRecognitionAvailable(this)
+
+    private fun startVoskCommand() {
         try {
             stopListening()
             val m = model ?: return
@@ -152,9 +176,102 @@ class LunaService : Service() {
             speechService = s
             mode = Mode.COMMAND
             s.startListening(commandListener, 10000) // give up after 10 seconds
-            updateNotification("Listening... say your command")
+            buzzOnce() // "ready, say your command"
+            updateNotification("Listening (offline)... say your command")
         } catch (e: Exception) {
             updateNotification("Error: ${e.message}")
+        }
+    }
+
+    // ---- Google speech recognizer for the command (much more accurate than Vosk small) ----
+
+    private fun startGoogleCommand() {
+        stopListening() // let go of the microphone first (Vosk was using it)
+        mode = Mode.COMMAND
+        updateNotification("Starting to listen...")
+        main.post {
+            try {
+                destroyGoogle()
+                val r = SpeechRecognizer.createSpeechRecognizer(this)
+                googleRec = r
+                r.setRecognitionListener(googleListener)
+                val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN") // Indian English
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+                }
+                r.startListening(i)
+                main.postDelayed(googleTimeout, 15000) // safety: never get stuck
+            } catch (e: Exception) {
+                Log.e("Luna", "Google speech failed to start: ${e.message}")
+                worker.execute { startVoskCommand() }
+            }
+        }
+    }
+
+    private fun destroyGoogle() {
+        try {
+            googleRec?.cancel()
+            googleRec?.destroy()
+        } catch (e: Exception) {
+            // ignore
+        }
+        googleRec = null
+    }
+
+    private val googleListener = object : android.speech.RecognitionListener {
+        override fun onReadyForSpeech(params: android.os.Bundle?) {
+            buzzOnce() // NOW it is listening: speak your command
+            updateNotification("Listening... say your command")
+        }
+
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+
+        override fun onPartialResults(partialResults: android.os.Bundle?) {
+            if (mode != Mode.COMMAND) return
+            val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            if (!t.isNullOrBlank()) updateNotification("Hearing: $t")
+        }
+
+        override fun onResults(results: android.os.Bundle?) {
+            main.removeCallbacks(googleTimeout)
+            val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
+            destroyGoogle() // release the microphone before Vosk takes it back
+            if (mode != Mode.COMMAND) return
+            val best = list.firstOrNull()?.trim().orEmpty()
+            if (best.isBlank()) {
+                mode = Mode.IDLE
+                worker.execute { startWake() }
+                return
+            }
+            // Give the brain all alternatives so it can pick the one that makes sense.
+            val brainInput = if (list.size > 1) {
+                "Speech recognizer alternatives (best guess first):\n" +
+                    list.take(3).mapIndexed { n, t -> "${n + 1}. $t" }.joinToString("\n")
+            } else best
+            finishCommand(best, brainInput)
+        }
+
+        override fun onError(error: Int) {
+            main.removeCallbacks(googleTimeout)
+            destroyGoogle()
+            if (mode != Mode.COMMAND) return
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                // You said nothing (or it was not understood): just go back to waiting for "Luna".
+                mode = Mode.IDLE
+                worker.execute { startWake() }
+            } else {
+                // No internet, Google busy, etc: use the offline listener instead.
+                Log.e("Luna", "Google speech error $error, using Vosk")
+                updateNotification("Google speech error $error, using offline")
+                worker.execute { startVoskCommand() }
+            }
         }
     }
 
@@ -192,7 +309,6 @@ class LunaService : Service() {
         if (mode != Mode.WAKE) return
         if (hypothesis?.contains("luna") == true) {
             mode = Mode.IDLE // so we don't trigger twice
-            buzzOnce()       // "I'm listening, say your command"
             worker.execute { startCommand() }
         }
     }
@@ -220,7 +336,7 @@ class LunaService : Service() {
         }
     }
 
-    private fun finishCommand(text: String) {
+    private fun finishCommand(text: String, brainInput: String = text) {
         if (mode != Mode.COMMAND) return
         if (text.isBlank()) return // silence so far, keep waiting (until the 10 s limit)
         mode = Mode.IDLE
@@ -230,17 +346,17 @@ class LunaService : Service() {
             .putString("last_command", text)
             .putLong("last_time", System.currentTimeMillis())
             .apply()
-        onCommand(text)
+        onCommand(text, brainInput)
         worker.execute { startWake() }
     }
 
     // Phase 4: ask the brain (freellmapi) what the words mean.
     // Runs on its own thread so Luna can go back to listening right away.
-    private fun onCommand(text: String) {
+    private fun onCommand(text: String, brainInput: String = text) {
         Log.i("Luna", "Command heard: $text")
         brainExecutor.execute {
             try {
-                val a = Brain.askWithPrefs(this, text)
+                val a = Brain.askWithPrefs(this, brainInput)
                 val summary = "${a.action} ${a.params}"
                 Log.i("Luna", "Brain says: $summary (${a.millis} ms)")
                 getSharedPreferences("luna", MODE_PRIVATE).edit()
@@ -299,6 +415,8 @@ class LunaService : Service() {
 
     override fun onDestroy() {
         mode = Mode.IDLE
+        main.removeCallbacks(googleTimeout)
+        destroyGoogle()
         worker.shutdownNow()
         brainExecutor.shutdownNow()
         stopListening()
