@@ -125,6 +125,17 @@ class MainActivity : Activity() {
             }
         }
 
+        // Which name wakes the assistant. Press STOP then START after changing it.
+        val nameButton = Button(this).apply {
+            text = nameLabel()
+            setOnClickListener {
+                val next = if (prefs.getString("wake_word", "alfred") == "alfred") "luna" else "alfred"
+                prefs.edit().putString("wake_word", next).apply()
+                text = nameLabel()
+                info.text = "Wake word changed. Press STOP then START so it takes effect."
+            }
+        }
+
         val startButton = Button(this).apply {
             text = "START ALFRED"
             setOnClickListener { startLuna() }
@@ -158,6 +169,7 @@ class MainActivity : Activity() {
         root.addView(accessButton)
         root.addView(batteryButton)
         root.addView(engineButton)
+        root.addView(nameButton)
         root.addView(wakeButton)
         root.addView(startButton)
         root.addView(stopButton)
@@ -169,6 +181,9 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
     }
+
+    private fun nameLabel() =
+        "WAKE NAME: " + (prefs.getString("wake_word", "alfred") ?: "alfred").uppercase() + " (tap to switch)"
 
     private fun wakeLabel() =
         "WAKE WORD: " + (prefs.getString("wake_sens", "normal") ?: "normal").uppercase() + " (tap to change)"
@@ -233,7 +248,8 @@ class MainActivity : Activity() {
             "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n" +
             "command listening: ${if (prefs.getString("engine", "google") == "google") "Google (en-IN)" else "Vosk offline"}\n" +
             "background allowed: ${if (Reliability.isBatteryExempt(this)) "yes" else "NO (tap ALLOW ALFRED IN BACKGROUND)"}\n\n" +
-            "last wake check:\n${prefs.getString("wake_debug", "(none yet)")}\n\n" +
+            "last wake check:\n${prefs.getString("wake_debug", "(none yet)")}\n" +
+            "last other word heard: ${prefs.getString("wake_other", "(none)")}\n\n" +
             "last command heard:\n${if (lastCmd.isEmpty()) "(none yet)" else lastCmd}\n\n" +
             "brain answered:\n${if (lastAct.isEmpty()) "(none yet)" else lastAct}"
     }

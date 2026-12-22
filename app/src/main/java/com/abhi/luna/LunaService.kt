@@ -148,7 +148,7 @@ class LunaService : Service() {
             val m = model ?: return
             // "alfred" plus look-alike DECOY words. Without decoys, every noise gets forced
             // to "alfred". With decoys, sounds like "fred" or "offered" land on the decoy instead.
-            val r = Recognizer(m, 16000.0f, WAKE_GRAMMAR)
+            val r = Recognizer(m, 16000.0f, wakeGrammar(wakeWord()))
             r.setWords(true) // also give us confidence and timing for every word
             val s = SpeechService(r, 16000.0f)
             recognizer = r
@@ -156,7 +156,7 @@ class LunaService : Service() {
             mode = Mode.WAKE
             s.startListening(wakeListener)
             val extra = if (lastCommand.isNotEmpty()) "  |  last: $lastCommand" else ""
-            updateNotification("Listening for \"Alfred\"$extra")
+            updateNotification("Listening for \"${wakeWord().replaceFirstChar { it.uppercase() }}\"$extra")
         } catch (e: Exception) {
             updateNotification("Error: ${e.message}")
         }
@@ -311,16 +311,36 @@ class LunaService : Service() {
         override fun onTimeout() {}
     }
 
-    // Wakes Alfred only if ALL of these are true:
-    //  - the whole phrase was exactly the single word "alfred" (not "alfred" inside a sentence)
+    // Which name wakes the assistant (chosen with a button in the app).
+    private fun wakeWord(): String =
+        getSharedPreferences("luna", MODE_PRIVATE).getString("wake_word", "alfred") ?: "alfred"
+
+    // The wake word plus a FEW decoys that sound nothing like it. Decoys catch random noise
+    // so it doesn't get forced into the wake word. (Close look-alikes are NOT used: they would
+    // steal your real "Alfred".)
+    private fun wakeGrammar(word: String): String {
+        val decoys = if (word == "alfred") listOf("fred", "all", "red", "free", "for")
+        else listOf("lunar", "lunch", "tuna", "moon", "look", "new", "no")
+        return (listOf(word) + decoys + "[unk]").joinToString(", ", "[", "]") { "\"$it\"" }
+    }
+
+    // Wakes only if ALL of these are true:
+    //  - the whole phrase was exactly the single wake word (not the word inside a sentence)
     //  - the word was confident enough (stricter while a video/music is playing)
-    //  - the word lasted a natural length (not a click, not "lu ... na")
+    //  - the word lasted a natural length
     //  - it has been at least 2 seconds since the last wake
     private fun checkForLuna(hypothesis: String?) {
         if (mode != Mode.WAKE) return
         val json = try { JSONObject(hypothesis ?: "{}") } catch (e: Exception) { return }
         val text = json.optString("text", "").trim()
-        if (!text.contains("alfred")) return // nothing to judge
+        val word = wakeWord()
+        val prefs = getSharedPreferences("luna", MODE_PRIVATE)
+        if (text.isBlank() || text == "[unk]") return
+        if (!text.contains(word)) {
+            // Something else was heard (a decoy word). Remember it so you can see it in the app.
+            prefs.edit().putString("wake_other", text).apply()
+            return
+        }
 
         val words = json.optJSONArray("result")
         var conf = 0.0
@@ -331,20 +351,19 @@ class LunaService : Service() {
             dur = w.optDouble("end", 0.0) - w.optDouble("start", 0.0)
         }
 
-        val prefs = getSharedPreferences("luna", MODE_PRIVATE)
         val base = when (prefs.getString("wake_sens", "normal")) {
-            "strict" -> 0.90
-            "loose" -> 0.50
-            else -> 0.75
+            "strict" -> 0.65
+            "loose" -> 0.0
+            else -> 0.35
         }
         val playing = (getSystemService(AUDIO_SERVICE) as AudioManager).isMusicActive
-        val need = if (playing) minOf(0.98, base + 0.15) else base
+        val need = if (playing) minOf(0.95, base + 0.2) else base
         val sinceLast = System.currentTimeMillis() - lastWakeAt
 
         val reason = when {
-            text != "alfred" || words == null || words.length() != 1 -> "not only the word alfred"
+            text != word || words == null || words.length() != 1 -> "not only the word $word"
             conf < need -> "confidence too low"
-            dur < 0.2 || dur > 1.3 -> "odd word length"
+            dur < 0.15 || dur > 1.8 -> "odd word length"
             sinceLast < 2000 -> "too soon after last wake"
             else -> ""
         }
@@ -508,8 +527,5 @@ class LunaService : Service() {
     companion object {
         private const val CHANNEL_ID = "luna_channel"
         private const val NOTIF_ID = 1
-        private const val WAKE_GRAMMAR =
-            "[\"alfred\", \"alfredo\", \"alfie\", \"fred\", \"alfa\", \"alford\", \"offered\", " +
-                "\"afraid\", \"all\", \"red\", \"free\", \"for\", \"[unk]\"]"
     }
 }
