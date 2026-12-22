@@ -224,10 +224,13 @@ class LunaService : Service() {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN") // Indian English
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    // Don't cut me off when I pause for a moment in a long sentence.
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
                     putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
                 }
                 r.startListening(i)
-                main.postDelayed(googleTimeout, 15000) // safety: never get stuck
+                main.postDelayed(googleTimeout, 25000) // safety: never get stuck
             } catch (e: Exception) {
                 Log.e("Luna", "Google speech failed to start: ${e.message}")
                 worker.execute { startVoskCommand() }
@@ -466,18 +469,31 @@ class LunaService : Service() {
     @Volatile private var pending: Brain.Action? = null
     @Volatile private var pendingText = ""
 
-    private fun needsConfirm(a: Brain.Action) =
-        a.action == "call" || a.action == "send_sms" || a.action == "send_whatsapp"
+    // One spoken sentence can hold several actions ("multi").
+    private fun stepsOf(a: Brain.Action): List<Brain.Action> {
+        if (a.action != "multi") return listOf(a)
+        val arr = a.params.optJSONArray("steps") ?: return emptyList()
+        return (0 until arr.length()).map {
+            val st = arr.getJSONObject(it)
+            Brain.Action(st.optString("action", "unknown"), st.optJSONObject("params") ?: JSONObject(), "", 0)
+        }
+    }
 
-    private fun describe(a: Brain.Action): String {
+    private fun needsConfirm(a: Brain.Action) =
+        stepsOf(a).any { it.action == "call" || it.action == "send_sms" || it.action == "send_whatsapp" }
+
+    private fun describeOne(a: Brain.Action): String {
         val p = a.params
         return when (a.action) {
             "call" -> "call ${p.optString("contact")}"
             "send_sms" -> "SMS to ${p.optString("contact")}: ${p.optString("message")}"
             "send_whatsapp" -> "WhatsApp to ${p.optString("contact")}: ${p.optString("message")}"
+            "open_app" -> "open ${p.optString("app")}"
             else -> a.action
         }
     }
+
+    private fun describe(a: Brain.Action): String = stepsOf(a).joinToString("  >  ") { describeOne(it) }
 
     // Phase 4: ask the brain (freellmapi) what the words mean.
     // Runs on its own thread so Luna can go back to listening right away.

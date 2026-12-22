@@ -15,6 +15,8 @@ import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.SmsManager
 import android.view.KeyEvent
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 // Luna's "hands": takes the action the brain chose and really does it.
@@ -30,6 +32,7 @@ object Executor {
     fun run(ctx: Context, a: Brain.Action): String {
         val p = a.params
         return when (a.action) {
+            "multi" -> multi(ctx, p.optJSONArray("steps"))
             "torch" -> torch(ctx, p.optString("state", "toggle"))
             "volume" -> volume(ctx, p.optString("change", ""), p.optInt("level", -1))
             "open_app" -> openApp(ctx, p.optString("app", ""))
@@ -56,6 +59,38 @@ object Executor {
             else ->
                 throw UnsupportedOperationException("didn't understand (${p.optString("reason", a.action)})")
         }
+    }
+
+    // ---------- several actions in one sentence ----------
+
+    // Runs the steps one after another. Waits a little between them so, for example,
+    // an app has time to open before the next step starts.
+    private fun multi(ctx: Context, steps: JSONArray?): String {
+        if (steps == null || steps.length() == 0) throw IllegalArgumentException("no steps")
+        val done = mutableListOf<String>()
+        val count = minOf(steps.length(), 5)
+        for (i in 0 until count) {
+            val st = steps.getJSONObject(i)
+            val act = Brain.Action(
+                st.optString("action", "unknown"), st.optJSONObject("params") ?: JSONObject(), "", 0
+            )
+            try {
+                done.add(run(ctx, act))
+            } catch (e: Exception) {
+                throw IllegalStateException(
+                    "step ${i + 1} (${act.action}) failed: ${e.message}" +
+                        if (done.isNotEmpty()) " | done: ${done.joinToString("; ")}" else ""
+                )
+            }
+            if (i < count - 1) {
+                try {
+                    Thread.sleep(if (act.action == "open_app" || act.action == "camera") 2500L else 1200L)
+                } catch (ie: InterruptedException) {
+                    break
+                }
+            }
+        }
+        return done.joinToString("  >  ")
     }
 
     // ---------- torch ----------

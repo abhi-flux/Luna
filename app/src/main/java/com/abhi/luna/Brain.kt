@@ -66,12 +66,43 @@ object Brain {
         }
     }
 
+    // The free AI sometimes stalls or is busy. Instead of waiting 40 seconds once,
+    // wait 20 seconds up to 3 times; the next try often lands on a faster model.
     fun ask(baseUrl: String, apiKey: String, model: String, command: String): Action {
+        val started = System.currentTimeMillis()
+        var last: Exception? = null
+        for (attempt in 1..3) {
+            try {
+                return askOnce(baseUrl, apiKey, model, command, 20000).copy(
+                    millis = System.currentTimeMillis() - started
+                )
+            } catch (e: java.net.SocketTimeoutException) {
+                last = e
+            } catch (e: IOException) {
+                val m = e.message ?: ""
+                // Only retry for "busy / server problem / empty answer". Wrong key etc. stops at once.
+                val retryable = m.startsWith("HTTP 5") || m.startsWith("HTTP 429") || m.contains("empty answer")
+                if (!retryable) throw e
+                last = e
+            }
+            try {
+                Thread.sleep(400)
+            } catch (ie: InterruptedException) {
+                break
+            }
+        }
+        throw IOException("The AI is too slow or busy right now (tried 3 times). Say it again in a moment. (${last?.message})")
+    }
+
+    private fun askOnce(
+        baseUrl: String, apiKey: String, model: String, command: String, readTimeoutMs: Int
+    ): Action {
         val started = System.currentTimeMillis()
 
         val body = JSONObject().apply {
             put("model", model)
             put("temperature", 0)
+            put("max_tokens", 600)
             put(
                 "messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", systemPrompt()))
@@ -83,7 +114,7 @@ object Brain {
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 5000
-            conn.readTimeout = 40000
+            conn.readTimeout = readTimeoutMs
             conn.doOutput = true
             conn.setRequestProperty("Authorization", "Bearer $apiKey")
             conn.setRequestProperty("Content-Type", "application/json")
@@ -106,6 +137,16 @@ object Brain {
             }
 
             val parsed = extractJson(content)
+            val steps = parsed.optJSONArray("actions")
+            if (steps != null && steps.length() > 0) {
+                // The user asked for several things in one sentence.
+                return Action(
+                    action = "multi",
+                    params = JSONObject().put("steps", steps),
+                    raw = content,
+                    millis = System.currentTimeMillis() - started
+                )
+            }
             return Action(
                 action = parsed.optString("action", "unknown"),
                 params = parsed.optJSONObject("params") ?: JSONObject(),
@@ -136,7 +177,10 @@ The input is either one sentence, or a numbered list of alternatives from the re
 Keep message text as the user most likely said it, but fix obvious recognition errors.
 
 Reply with ONE JSON object only. No explanation, no markdown, no extra text.
-Format: {"action": "<name>", "params": { ... }}
+Format for ONE task: {"action": "<name>", "params": { ... }}
+If the user asks for SEVERAL things in one sentence (for example "open ChatGPT and then call my dad"), reply with all of them, in the order spoken, like this:
+{"actions": [{"action": "<name>", "params": { ... }}, {"action": "<name>", "params": { ... }}]}
+Use at most 5 actions.
 
 Actions and their params:
 - open_app: {"app": "<app name>"}
