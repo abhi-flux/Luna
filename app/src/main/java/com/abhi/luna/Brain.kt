@@ -181,6 +181,8 @@ Format for ONE task: {"action": "<name>", "params": { ... }}
 If the user asks for SEVERAL things in one sentence (for example "open ChatGPT and then call my dad"), reply with all of them, in the order spoken, like this:
 {"actions": [{"action": "<name>", "params": { ... }}, {"action": "<name>", "params": { ... }}]}
 Use at most 5 actions.
+Example: "open youtube and then call mom" ->
+{"actions": [{"action": "open_app", "params": {"app": "YouTube"}}, {"action": "call", "params": {"contact": "mom"}}]}
 
 Actions and their params:
 - open_app: {"app": "<app name>"}

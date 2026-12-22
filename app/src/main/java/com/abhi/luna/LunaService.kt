@@ -18,6 +18,7 @@ import android.os.Vibrator
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -501,7 +502,9 @@ class LunaService : Service() {
         Log.i("Luna", "Command heard: $text")
         brainExecutor.execute {
             try {
-                val a = Brain.askWithPrefs(this, brainInput)
+                // Several commands in one sentence? Cut it up and ask the AI about each part.
+                val parts = CommandSplitter.split(text)
+                val a = if (parts.size > 1) askEach(parts) else Brain.askWithPrefs(this, brainInput)
                 val summary = "${a.action} ${a.params}"
                 Log.i("Luna", "Brain says: $summary (${a.millis} ms)")
                 getSharedPreferences("luna", MODE_PRIVATE).edit()
@@ -527,6 +530,22 @@ class LunaService : Service() {
                 buzzLong() // "something went wrong"
             }
         }
+    }
+
+    // One AI question per part, then glue the answers into one "multi" plan.
+    private fun askEach(parts: List<String>): Brain.Action {
+        val started = System.currentTimeMillis()
+        val steps = JSONArray()
+        for (part in parts.take(5)) {
+            val one = Brain.askWithPrefs(this, part)
+            if (one.action == "multi") {
+                val inner = one.params.optJSONArray("steps")
+                if (inner != null) for (k in 0 until inner.length()) steps.put(inner.get(k))
+            } else {
+                steps.put(JSONObject().put("action", one.action).put("params", one.params))
+            }
+        }
+        return Brain.Action("multi", JSONObject().put("steps", steps), "", System.currentTimeMillis() - started)
     }
 
     // Phase 5: actually DO the action.
