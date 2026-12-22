@@ -36,6 +36,15 @@ jobs:
       - name: Build the debug APK
         run: gradle assembleDebug --no-daemon
 
+      # Safety check: the APK must be signed with our fixed key, otherwise phones refuse to update.
+      - name: Check the APK is signed with the fixed key
+        run: |
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          $APKSIGNER verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee certs.txt
+          grep -qi "76:32:DF:EA:B6:92:72:24:2A:76:BE:D6:9E:81:AF:CD:A9:41:6D:A7:5F:1C:77:1C:3A:F0:26:62:0C:1A:BB:83" certs.txt \
+            || grep -qi "7632dfeab69272242a76bed69e81afcda9416da75f1c771c3af026620c1abb83" certs.txt \
+            || (echo "WRONG SIGNING KEY"; exit 1)
+
       - name: Save the APK so you can download it
         uses: actions/upload-artifact@v4
         with:
