@@ -36,7 +36,7 @@ import java.util.concurrent.Executors
 //                vocabulary (up to 10 seconds), turn it into text, then go back to WAKE.
 class LunaService : Service() {
 
-    private enum class Mode { IDLE, WAKE, COMMAND }
+    private enum class Mode { IDLE, WAKE, COMMAND, CONFIRM }
 
     @Volatile private var mode = Mode.IDLE
     private var model: Model? = null
@@ -416,6 +416,23 @@ class LunaService : Service() {
         worker.execute { startWake() }
     }
 
+    // An action waiting for your YES / NO (only calls and messages need it).
+    @Volatile private var pending: Brain.Action? = null
+    @Volatile private var pendingText = ""
+
+    private fun needsConfirm(a: Brain.Action) =
+        a.action == "call" || a.action == "send_sms" || a.action == "send_whatsapp"
+
+    private fun describe(a: Brain.Action): String {
+        val p = a.params
+        return when (a.action) {
+            "call" -> "call ${p.optString("contact")}"
+            "send_sms" -> "SMS to ${p.optString("contact")}: ${p.optString("message")}"
+            "send_whatsapp" -> "WhatsApp to ${p.optString("contact")}: ${p.optString("message")}"
+            else -> a.action
+        }
+    }
+
     // Phase 4: ask the brain (freellmapi) what the words mean.
     // Runs on its own thread so Luna can go back to listening right away.
     private fun onCommand(text: String, brainInput: String = text) {
@@ -428,21 +445,17 @@ class LunaService : Service() {
                 getSharedPreferences("luna", MODE_PRIVATE).edit()
                     .putString("last_action", "$summary  [${a.millis} ms]")
                     .apply()
-                // Phase 5: actually DO the action.
-                try {
-                    val result = Executor.run(applicationContext, a)
-                    getSharedPreferences("luna", MODE_PRIVATE).edit()
-                        .putString("last_action", "$summary  =>  $result  [${a.millis} ms]")
-                        .apply()
-                    updateNotification("\"$text\" -> $result")
-                } catch (e: Exception) {
-                    Log.e("Luna", "Could not do it", e)
-                    getSharedPreferences("luna", MODE_PRIVATE).edit()
-                        .putString("last_action", "$summary  =>  FAILED: ${e.message}")
-                        .apply()
-                    updateNotification("Couldn't do it: ${e.message}")
-                    buzzLong()
+
+                // Phase 7: calls and messages wait for your spoken YES, so a misheard
+                // name or text can't cause trouble.
+                val confirmOn = getSharedPreferences("luna", MODE_PRIVATE).getBoolean("confirm", true)
+                if (confirmOn && needsConfirm(a)) {
+                    pending = a
+                    pendingText = text
+                    worker.execute { startConfirm(describe(a)) }
+                    return@execute
                 }
+                runAction(text, a, summary)
             } catch (e: Exception) {
                 Log.e("Luna", "Brain error", e)
                 getSharedPreferences("luna", MODE_PRIVATE).edit()
@@ -452,6 +465,80 @@ class LunaService : Service() {
                 buzzLong() // "something went wrong"
             }
         }
+    }
+
+    // Phase 5: actually DO the action.
+    private fun runAction(text: String, a: Brain.Action, summary: String) {
+        try {
+            val result = Executor.run(applicationContext, a)
+            getSharedPreferences("luna", MODE_PRIVATE).edit()
+                .putString("last_action", "$summary  =>  $result  [${a.millis} ms]")
+                .apply()
+            updateNotification("\"$text\" -> $result")
+        } catch (e: Exception) {
+            Log.e("Luna", "Could not do it", e)
+            getSharedPreferences("luna", MODE_PRIVATE).edit()
+                .putString("last_action", "$summary  =>  FAILED: ${e.message}")
+                .apply()
+            updateNotification("Couldn't do it: ${e.message}")
+            buzzLong()
+        }
+    }
+
+    // ---------------- confirmation: say YES or NO ----------------
+
+    private fun startConfirm(desc: String) {
+        try {
+            stopListening()
+            val m = model ?: return
+            val r = Recognizer(m, 16000.0f, CONFIRM_GRAMMAR) // only yes/no style words
+            val s = SpeechService(r, 16000.0f)
+            recognizer = r
+            speechService = s
+            mode = Mode.CONFIRM
+            s.startListening(confirmListener, 8000) // 8 seconds to answer
+            buzzTwice()
+            updateNotification("Say YES to confirm: $desc   (or say NO)")
+        } catch (e: Exception) {
+            pending = null
+            updateNotification("Error: ${e.message}")
+            worker.execute { startWake() }
+        }
+    }
+
+    private val confirmListener = object : RecognitionListener {
+        override fun onPartialResult(hypothesis: String?) {}
+        override fun onResult(hypothesis: String?) = handleConfirm(textOf(hypothesis, "text"))
+        override fun onFinalResult(hypothesis: String?) = handleConfirm(textOf(hypothesis, "text"))
+        override fun onError(exception: Exception?) = cancelPending("error")
+        override fun onTimeout() = cancelPending("no answer")
+    }
+
+    private fun handleConfirm(t: String) {
+        if (mode != Mode.CONFIRM || t.isBlank()) return
+        val words = t.split(" ")
+        val no = words.any { it in setOf("no", "nope", "cancel", "stop") }
+        val yes = words.any { it in setOf("yes", "yeah", "yep", "confirm", "send", "okay", "sure") }
+        if (no) {
+            cancelPending("you said no")
+        } else if (yes) {
+            mode = Mode.IDLE
+            val a = pending
+            val txt = pendingText
+            pending = null
+            buzzTwice()
+            if (a != null) brainExecutor.execute { runAction(txt, a, "${a.action} ${a.params}") }
+            worker.execute { startWake() }
+        }
+    }
+
+    private fun cancelPending(why: String) {
+        if (mode != Mode.CONFIRM) return
+        mode = Mode.IDLE
+        val a = pending
+        pending = null
+        updateNotification("Cancelled ($why): ${if (a != null) describe(a) else ""}")
+        worker.execute { startWake() }
     }
 
     // Vosk gives answers like {"text" : "open youtube"} - this pulls out the words.
@@ -524,5 +611,8 @@ class LunaService : Service() {
     companion object {
         private const val CHANNEL_ID = "luna_channel"
         private const val NOTIF_ID = 1
+        private const val CONFIRM_GRAMMAR =
+            "[\"yes\", \"yeah\", \"yep\", \"confirm\", \"send\", \"okay\", \"sure\", " +
+                "\"no\", \"nope\", \"cancel\", \"stop\", \"[unk]\"]"
     }
 }

@@ -39,8 +39,20 @@ object Executor {
             "send_sms" -> sendSms(ctx, p.optString("contact", ""), p.optString("message", ""))
             "send_whatsapp" -> sendWhatsapp(ctx, p.optString("contact", ""), p.optString("message", ""))
             "music" -> music(ctx, p.optString("command", ""))
-            "wifi", "bluetooth" ->
-                throw UnsupportedOperationException("${a.action} control is not built yet")
+            "wifi", "bluetooth", "hotspot" -> SystemActions.toggle(a.action, p.optString("state", "toggle"))
+            "brightness" -> SystemActions.brightness(ctx, p.optString("change", ""), p.optInt("level", -1))
+            "system" -> SystemActions.system(p.optString("command", ""))
+            "camera" -> SystemActions.camera(ctx, p.optString("mode", "open"))
+            "add_event" -> InfoActions.addEvent(
+                ctx, p.optString("title", ""), p.optString("date", ""), p.optString("time", ""),
+                p.optInt("duration_minutes", 60), 10, "event"
+            )
+            "reminder" -> InfoActions.addEvent(
+                ctx, p.optString("text", ""), p.optString("date", ""), p.optString("time", ""),
+                15, 0, "reminder"
+            )
+            "weather" -> InfoActions.weather(ctx, p.optString("city", ""))
+            "answer" -> InfoActions.answer(ctx, p.optString("question", ""))
             else ->
                 throw UnsupportedOperationException("didn't understand (${p.optString("reason", a.action)})")
         }
@@ -194,13 +206,13 @@ object Executor {
 
     // Android blocks background apps from opening screens.
     // Going through the accessibility service is allowed, so we use it when it's on.
-    private fun launch(ctx: Context, intent: Intent) {
+    internal fun launch(ctx: Context, intent: Intent) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val service = LunaAccessibilityService.instance
         if (service != null) service.startActivity(intent) else ctx.startActivity(intent)
     }
 
-    private fun needPermission(ctx: Context, permission: String, what: String) {
+    internal fun needPermission(ctx: Context, permission: String, what: String) {
         if (ctx.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("$what permission not allowed. Allow it in the Luna app settings.")
         }

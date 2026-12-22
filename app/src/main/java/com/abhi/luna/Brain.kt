@@ -33,6 +33,39 @@ object Brain {
         return ask(url, key, model, command)
     }
 
+    // A normal question -> a normal text answer (not an action). Used for "Luna, what is...".
+    fun askPlain(context: Context, prompt: String): String {
+        val p = context.getSharedPreferences("luna", Context.MODE_PRIVATE)
+        val key = p.getString("api_key", "") ?: ""
+        val url = p.getString("base_url", "http://127.0.0.1:3001") ?: "http://127.0.0.1:3001"
+        val model = p.getString("model", "auto") ?: "auto"
+        if (key.isBlank()) throw IllegalStateException("API key not set. Open the Luna app and save it.")
+        val body = JSONObject().apply {
+            put("model", model)
+            put("temperature", 0.3)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        }
+        val conn = URL(url.trimEnd('/') + "/v1/chat/completions").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 5000
+            conn.readTimeout = 40000
+            conn.doOutput = true
+            conn.setRequestProperty("Authorization", "Bearer $key")
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw IOException("HTTP $code: ${text.take(200)}")
+            return JSONObject(text).getJSONArray("choices").getJSONObject(0)
+                .getJSONObject("message").optString("content", "").trim()
+                .ifBlank { throw IOException("The AI sent an empty answer.") }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     fun ask(baseUrl: String, apiKey: String, model: String, command: String): Action {
         val started = System.currentTimeMillis()
 
@@ -95,7 +128,7 @@ object Brain {
     }
 
     private fun systemPrompt(): String {
-        val now = SimpleDateFormat("EEEE HH:mm", Locale.ENGLISH).format(Date())
+        val now = SimpleDateFormat("EEEE, yyyy-MM-dd HH:mm", Locale.ENGLISH).format(Date())
         return """
 You are the command parser inside Luna, a voice assistant on an Android phone.
 The user's words come from speech recognition and often contain mistakes: the user speaks Indian English (sometimes mixing Hindi words), and the recognizer mishears words, numbers, names and app names (for example "a m" for "AM", "to" for "two", "tore" for "torch", "you tube" for "YouTube", "what's up" for "WhatsApp", "kaul" for "call").
@@ -109,18 +142,28 @@ Actions and their params:
 - open_app: {"app": "<app name>"}
 - torch: {"state": "on" | "off" | "toggle"}
 - volume: {"change": "up" | "down" | "mute" | "unmute" | "set", "level": <0-100, only for set>}
-- wifi: {"state": "on" | "off"}
-- bluetooth: {"state": "on" | "off"}
+- brightness: {"change": "up" | "down" | "max" | "min"} or {"level": <0-100>}
+- wifi: {"state": "on" | "off" | "toggle"}
+- bluetooth: {"state": "on" | "off" | "toggle"}
+- hotspot: {"state": "on" | "off" | "toggle"}
 - set_alarm: {"hour": <0-23>, "minute": <0-59>, "label": "<optional>"}
 - set_timer: {"seconds": <number>, "label": "<optional>"}
+- add_event: {"title": "<text>", "date": "YYYY-MM-DD", "time": "HH:mm", "duration_minutes": <number, default 60>}
+- reminder: {"text": "<what to be reminded about>", "date": "YYYY-MM-DD", "time": "HH:mm"}
 - call: {"contact": "<name or number>"}
 - send_sms: {"contact": "<name or number>", "message": "<text>"}
 - send_whatsapp: {"contact": "<name or number>", "message": "<text>"}
 - music: {"command": "play" | "pause" | "next" | "previous"}
+- weather: {"city": "<city, or empty for the user's home city>"}
+- answer: {"question": "<the question to look up or answer, as a full sentence>"}
+- camera: {"mode": "open" | "photo"}
+- system: {"command": "screenshot" | "lock" | "home" | "back" | "recents" | "notifications"}
 - unknown: {"reason": "<short reason>"}
 
 Rules:
 - If an alarm has no AM or PM, pick the next upcoming time using the current time.
+- For add_event and reminder, turn words like "tomorrow", "next Monday", "at 5" into a real date (YYYY-MM-DD) and 24-hour time using the current date and time below. If no date is said, leave "date" empty.
+- Use "answer" for general questions (who, what, why, how, tell me about...). Use "weather" for weather questions.
 - If you are not sure what the user wants, use the unknown action.
 
 Current local time: $now

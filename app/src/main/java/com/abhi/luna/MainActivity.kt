@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var keyInput: EditText
     private lateinit var urlInput: EditText
     private lateinit var modelInput: EditText
+    private lateinit var homeInput: EditText
     private lateinit var testInput: EditText
 
     private val prefs by lazy { getSharedPreferences("luna", Context.MODE_PRIVATE) }
@@ -64,6 +65,10 @@ class MainActivity : Activity() {
         }
         modelInput = field("model (auto = let freellmapi choose)").apply {
             setText(prefs.getString("model", "auto"))
+        }
+
+        homeInput = field("home city for weather (optional)").apply {
+            setText(prefs.getString("home_city", ""))
         }
 
         val saveButton = Button(this).apply {
@@ -125,6 +130,25 @@ class MainActivity : Activity() {
             }
         }
 
+        // Phase 7: say YES before Luna calls or sends a message (protects against mishearing).
+        val confirmButton = Button(this).apply {
+            text = confirmLabel()
+            setOnClickListener {
+                prefs.edit().putBoolean("confirm", !prefs.getBoolean("confirm", true)).apply()
+                text = confirmLabel()
+            }
+        }
+
+        // Phase 7: one-time permission so Luna can change screen brightness.
+        val brightnessButton = Button(this).apply {
+            text = "ALLOW BRIGHTNESS CONTROL"
+            setOnClickListener {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+                )
+            }
+        }
+
         val startButton = Button(this).apply {
             text = "START LUNA"
             setOnClickListener { startLuna() }
@@ -151,6 +175,7 @@ class MainActivity : Activity() {
         root.addView(keyInput)
         root.addView(urlInput)
         root.addView(modelInput)
+        root.addView(homeInput)
         root.addView(saveButton)
         root.addView(testInput)
         root.addView(testButton)
@@ -159,6 +184,8 @@ class MainActivity : Activity() {
         root.addView(batteryButton)
         root.addView(engineButton)
         root.addView(wakeButton)
+        root.addView(confirmButton)
+        root.addView(brightnessButton)
         root.addView(startButton)
         root.addView(stopButton)
 
@@ -169,6 +196,9 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
     }
+
+    private fun confirmLabel() =
+        "CONFIRM CALLS/MESSAGES: " + (if (prefs.getBoolean("confirm", true)) "ON" else "OFF") + " (tap to change)"
 
     private fun wakeLabel() =
         "WAKE WORD: " + (prefs.getString("wake_sens", "normal") ?: "normal").uppercase() + " (tap to change)"
@@ -202,6 +232,7 @@ class MainActivity : Activity() {
             .putString("api_key", keyInput.text.toString().trim())
             .putString("base_url", urlInput.text.toString().trim())
             .putString("model", modelInput.text.toString().trim().ifEmpty { "auto" })
+            .putString("home_city", homeInput.text.toString().trim())
             .apply()
     }
 
@@ -227,7 +258,7 @@ class MainActivity : Activity() {
         val lastCmd = prefs.getString("last_command", "") ?: ""
         val lastAct = prefs.getString("last_action", "") ?: ""
         val accessOn = LunaAccessibilityService.instance != null
-        info.text = "phase 6: reliability\n\n" +
+        info.text = "phase 7: more abilities\n\n" +
             "speech model: ${if (modelOk) "inside app" else "MISSING"}\n" +
             "key saved: ${if ((prefs.getString("api_key", "") ?: "").isEmpty()) "NO" else "yes"}\n" +
             "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n" +
@@ -235,6 +266,7 @@ class MainActivity : Activity() {
             "background allowed: ${if (Reliability.isBatteryExempt(this)) "yes" else "NO (tap ALLOW LUNA IN BACKGROUND)"}\n\n" +
             "last wake check:\n${prefs.getString("wake_debug", "(none yet)")}\n" +
             "last other word heard: ${prefs.getString("wake_other", "(none)")}\n\n" +
+            "last answer:\n${prefs.getString("last_answer", "(none yet)")}\n\n" +
             "last command heard:\n${if (lastCmd.isEmpty()) "(none yet)" else lastCmd}\n\n" +
             "brain answered:\n${if (lastAct.isEmpty()) "(none yet)" else lastAct}"
     }
@@ -247,7 +279,9 @@ class MainActivity : Activity() {
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.CALL_PHONE,
-            Manifest.permission.SEND_SMS
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.READ_CALENDAR,
+            Manifest.permission.WRITE_CALENDAR
         )
         if (Build.VERSION.SDK_INT >= 33) needed.add(Manifest.permission.POST_NOTIFICATIONS)
 
