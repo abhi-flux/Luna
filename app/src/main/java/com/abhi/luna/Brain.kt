@@ -202,6 +202,7 @@ Actions and their params:
 - music: {"command": "play" | "pause" | "next" | "previous"}
 - weather: {"city": "<city, or empty for the user's home city>"}
 - answer: {"question": "<the question to look up or answer, as a full sentence>"}
+- search: {"query": "<what to search for>", "where": "google" | "youtube" | "maps"}   (default "google")
 - camera: {"mode": "open" | "photo"}
 - system: {"command": "screenshot" | "lock" | "home" | "back" | "recents" | "notifications"}
 - unknown: {"reason": "<short reason>"}
@@ -209,6 +210,7 @@ Actions and their params:
 Rules:
 - If an alarm has no AM or PM, pick the next upcoming time using the current time.
 - For add_event and reminder, turn words like "tomorrow", "next Monday", "at 5" into a real date (YYYY-MM-DD) and 24-hour time using the current date and time below. If no date is said, leave "date" empty.
+- Use "search" when the user says search, google, look up, find online, or search on YouTube / Maps: it opens the results on screen. Use "answer" instead when the user just asks a question and wants a short reply.
 - Use "answer" for general questions (who, what, why, how, tell me about...). Use "weather" for weather questions.
 - If you are not sure what the user wants, use the unknown action.
 

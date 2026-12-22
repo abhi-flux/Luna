@@ -33,6 +33,7 @@ object Executor {
         val p = a.params
         return when (a.action) {
             "multi" -> multi(ctx, p.optJSONArray("steps"))
+            "search" -> search(ctx, p.optString("query", ""), p.optString("where", "google"))
             "torch" -> torch(ctx, p.optString("state", "toggle"))
             "volume" -> volume(ctx, p.optString("change", ""), p.optInt("level", -1))
             "open_app" -> openApp(ctx, p.optString("app", ""))
@@ -59,6 +60,20 @@ object Executor {
             else ->
                 throw UnsupportedOperationException("didn't understand (${p.optString("reason", a.action)})")
         }
+    }
+
+    // ---------- search (opens the results on screen) ----------
+
+    private fun search(ctx: Context, query: String, where: String): String {
+        if (query.isBlank()) throw IllegalArgumentException("nothing to search for")
+        val q = Uri.encode(query)
+        val (intent, name) = when (where.lowercase()) {
+            "youtube" -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q")) to "YouTube"
+            "maps" -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$q")) to "Maps"
+            else -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q")) to "Google"
+        }
+        launch(ctx, intent)
+        return "searching $name for '$query'"
     }
 
     // ---------- several actions in one sentence ----------
