@@ -17,7 +17,7 @@ import android.telephony.SmsManager
 import android.view.KeyEvent
 import kotlin.math.roundToInt
 
-// Alfred's "hands": takes the action the brain chose and really does it.
+// Luna's "hands": takes the action the brain chose and really does it.
 // Every function returns a short sentence about what happened (shown in the notification),
 // or throws an error with the reason (shown too, with a long buzz).
 object Executor {
@@ -166,7 +166,7 @@ object Executor {
 
         // The chat opens with your text filled in. The accessibility service taps "Send".
         val service = LunaAccessibilityService.instance
-            ?: return "WhatsApp opened for $contact, tap Send (turn on Alfred accessibility to auto-send)"
+            ?: return "WhatsApp opened for $contact, tap Send (turn on Luna accessibility to auto-send)"
         return if (service.clickByDescription("Send", 9000)) {
             "WhatsApp sent to $contact"
         } else {
@@ -202,7 +202,7 @@ object Executor {
 
     private fun needPermission(ctx: Context, permission: String, what: String) {
         if (ctx.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-            throw SecurityException("$what permission not allowed. Allow it in the Alfred app settings.")
+            throw SecurityException("$what permission not allowed. Allow it in the Luna app settings.")
         }
     }
 

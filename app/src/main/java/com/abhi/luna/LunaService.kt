@@ -28,10 +28,10 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-// Alfred's always-on background worker (a "foreground service").
+// Luna's always-on background worker (a "foreground service").
 //
 // Two stages, one after the other:
-//   1. WAKE    - listen only for the word "alfred" (tiny vocabulary, cheap).
+//   1. WAKE    - listen only for the word "luna" (tiny vocabulary, cheap).
 //   2. COMMAND - after the buzz, listen for ONE command with the full English
 //                vocabulary (up to 10 seconds), turn it into text, then go back to WAKE.
 class LunaService : Service() {
@@ -78,7 +78,7 @@ class LunaService : Service() {
         } catch (e: Exception) {
             // Android 14/15 refuses to start a microphone service from the background
             // (for example when the system tries to restart us). Don't crash: stop quietly.
-            // Opening the app (or tapping the "Alfred is asleep" notification) starts him again.
+            // Opening the app (or tapping the "Luna is asleep" notification) starts her again.
             Log.e("Luna", "Cannot start in background: ${e.message}")
             stopSelf()
             return START_NOT_STICKY
@@ -146,8 +146,8 @@ class LunaService : Service() {
         try {
             stopListening()
             val m = model ?: return
-            // "alfred" plus look-alike DECOY words. Without decoys, every noise gets forced
-            // to "alfred". With decoys, sounds like "fred" or "offered" land on the decoy instead.
+            // "luna" plus look-alike DECOY words. Without decoys, every noise gets forced
+            // to "luna". With decoys, sounds like "fred" or "offered" land on the decoy instead.
             val r = Recognizer(m, 16000.0f, wakeGrammar(wakeWord()))
             r.setWords(true) // also give us confidence and timing for every word
             val s = SpeechService(r, 16000.0f)
@@ -268,7 +268,7 @@ class LunaService : Service() {
             destroyGoogle()
             if (mode != Mode.COMMAND) return
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                // You said nothing (or it was not understood): just go back to waiting for "Alfred".
+                // You said nothing (or it was not understood): just go back to waiting for "Luna".
                 mode = Mode.IDLE
                 worker.execute { startWake() }
             } else {
@@ -311,16 +311,13 @@ class LunaService : Service() {
         override fun onTimeout() {}
     }
 
-    // Which name wakes the assistant (chosen with a button in the app).
-    private fun wakeWord(): String =
-        getSharedPreferences("luna", MODE_PRIVATE).getString("wake_word", "alfred") ?: "alfred"
+    // The wake word is fixed: "luna".
+    private fun wakeWord(): String = "luna"
 
     // The wake word plus a FEW decoys that sound nothing like it. Decoys catch random noise
-    // so it doesn't get forced into the wake word. (Close look-alikes are NOT used: they would
-    // steal your real "Alfred".)
+    // so it doesn't get forced into the wake word.
     private fun wakeGrammar(word: String): String {
-        val decoys = if (word == "alfred") listOf("fred", "all", "red", "free", "for")
-        else listOf("lunar", "lunch", "tuna", "moon", "look", "new", "no")
+        val decoys = listOf("lunar", "lunch", "tuna", "moon", "look", "new", "no")
         return (listOf(word) + decoys + "[unk]").joinToString(", ", "[", "]") { "\"$it\"" }
     }
 
@@ -420,7 +417,7 @@ class LunaService : Service() {
     }
 
     // Phase 4: ask the brain (freellmapi) what the words mean.
-    // Runs on its own thread so Alfred can go back to listening right away.
+    // Runs on its own thread so Luna can go back to listening right away.
     private fun onCommand(text: String, brainInput: String = text) {
         Log.i("Luna", "Command heard: $text")
         brainExecutor.execute {
@@ -507,13 +504,13 @@ class LunaService : Service() {
     // ---------------- notification helpers ----------------
 
     private fun createNotificationChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "Alfred", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL_ID, "Luna", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     private fun buildNotification(text: String): Notification =
         Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Alfred")
+            .setContentTitle("Luna")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)

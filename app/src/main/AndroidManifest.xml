@@ -5,15 +5,15 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Talk to freellmapi on this phone (localhost) -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Needed to keep Alfred running in the background -->
+    <!-- Needed to keep Luna running in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <!-- Show the "Alfred is listening" notification (Android 13+) -->
+    <!-- Show the "Luna is listening" notification (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Small buzz when Alfred hears his name -->
+    <!-- Small buzz when Luna hears her name -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Phase 5: the things Alfred can do -->
+    <!-- Phase 5: the things Luna can do -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -24,20 +24,20 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Lets Alfred see which apps are installed, so "open youtube" can find YouTube -->
+    <!-- Lets Luna see which apps are installed, so "open youtube" can find YouTube -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
-        <!-- Lets Alfred find Google's speech recognizer -->
+        <!-- Lets Luna find Google's speech recognizer -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 
     <application
-        android:label="Alfred"
+        android:label="Luna"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -50,7 +50,7 @@
             </intent-filter>
         </activity>
 
-        <!-- After reboot / app update: shows a "tap to wake Alfred" notification -->
+        <!-- After reboot / app update: shows a "tap to wake Luna" notification -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

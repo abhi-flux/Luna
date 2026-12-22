@@ -10,7 +10,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Alfred's "brain": sends the words you said to freellmapi (running in Termux on this
+// Luna's "brain": sends the words you said to freellmapi (running in Termux on this
 // same phone) and gets back ONE action, for example: {"action":"torch","params":{"state":"on"}}
 object Brain {
 
@@ -28,7 +28,7 @@ object Brain {
         val url = p.getString("base_url", "http://127.0.0.1:3001") ?: "http://127.0.0.1:3001"
         val model = p.getString("model", "auto") ?: "auto"
         if (key.isBlank()) {
-            throw IllegalStateException("API key not set. Open the Alfred app and save it.")
+            throw IllegalStateException("API key not set. Open the Luna app and save it.")
         }
         return ask(url, key, model, command)
     }
@@ -97,7 +97,7 @@ object Brain {
     private fun systemPrompt(): String {
         val now = SimpleDateFormat("EEEE HH:mm", Locale.ENGLISH).format(Date())
         return """
-You are the command parser inside Alfred, a voice assistant on an Android phone.
+You are the command parser inside Luna, a voice assistant on an Android phone.
 The user's words come from speech recognition and often contain mistakes: the user speaks Indian English (sometimes mixing Hindi words), and the recognizer mishears words, numbers, names and app names (for example "a m" for "AM", "to" for "two", "tore" for "torch", "you tube" for "YouTube", "what's up" for "WhatsApp", "kaul" for "call").
 The input is either one sentence, or a numbered list of alternatives from the recognizer (best guess first). Use ALL the alternatives together to decide what the user most likely said, then act on that. Prefer the command that fits one of the actions below over a literal reading.
 Keep message text as the user most likely said it, but fix obvious recognition errors.
