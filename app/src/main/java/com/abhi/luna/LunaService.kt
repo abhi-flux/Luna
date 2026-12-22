@@ -3,6 +3,7 @@ package com.abhi.luna
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -84,6 +85,13 @@ class LunaService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent?.action == ACTION_TALK && mode == Mode.WAKE) {
+            // "Talk now" button: skip the wake word and listen for a command right away.
+            lastWakeAt = System.currentTimeMillis()
+            mode = Mode.IDLE
+            worker.execute { startCommand() }
+        }
+
         if (!started) {
             started = true
             // Keep the CPU awake so listening continues with the screen off.
@@ -142,15 +150,15 @@ class LunaService : Service() {
 
     // ---------------- stage switching (always run on `worker`) ----------------
 
-    private fun startWake() {
+    // Starts listening for the wake word. Right after Google (or Vosk) finished listening to a
+    // command the microphone can be busy for a moment, so we try again a few times.
+    private fun startWake(attempt: Int = 0) {
         try {
             stopListening()
             val m = model ?: return
-            // "luna" plus look-alike DECOY words. Without decoys, every noise gets forced
-            // to "luna". With decoys, sounds like "fred" or "offered" land on the decoy instead.
             val r = Recognizer(m, 16000.0f, wakeGrammar(wakeWord()))
             r.setWords(true) // also give us confidence and timing for every word
-            val s = SpeechService(r, 16000.0f)
+            val s = SpeechService(r, 16000.0f) // fails if the microphone is still busy
             recognizer = r
             speechService = s
             mode = Mode.WAKE
@@ -158,7 +166,18 @@ class LunaService : Service() {
             val extra = if (lastCommand.isNotEmpty()) "  |  last: $lastCommand" else ""
             updateNotification("Listening for \"${wakeWord().replaceFirstChar { it.uppercase() }}\"$extra")
         } catch (e: Exception) {
-            updateNotification("Error: ${e.message}")
+            stopListening()
+            if (attempt < 8) {
+                updateNotification("Microphone busy, trying again...")
+                try {
+                    Thread.sleep(600)
+                } catch (ie: InterruptedException) {
+                    return
+                }
+                startWake(attempt + 1)
+            } else {
+                updateNotification("Error: can't open the microphone (${e.message}). Press STOP then START.")
+            }
         }
     }
 
@@ -302,13 +321,39 @@ class LunaService : Service() {
 
     // Only FINAL results count (after you stop talking), never half-heard guesses.
     private val wakeListener = object : RecognitionListener {
-        override fun onPartialResult(hypothesis: String?) {}
+        override fun onPartialResult(hypothesis: String?) = checkPartial(hypothesis)
         override fun onResult(hypothesis: String?) = checkForLuna(hypothesis)
         override fun onFinalResult(hypothesis: String?) {}
         override fun onError(exception: Exception?) {
             updateNotification("Error: ${exception?.message}")
         }
         override fun onTimeout() {}
+    }
+
+    @Volatile private var lastPartialWrite = 0L
+
+    // FAST PATH: wakes as soon as the half-heard phrase is exactly the wake word.
+    // Used on NORMAL and LOOSE (not STRICT), and not while a video or music is playing
+    // (then we wait for the full, checked result below).
+    private fun checkPartial(hypothesis: String?) {
+        if (mode != Mode.WAKE) return
+        val t = textOf(hypothesis, "partial").trim()
+        val now = System.currentTimeMillis()
+        val prefs = getSharedPreferences("luna", MODE_PRIVATE)
+        if (t.isNotBlank() && now - lastPartialWrite > 700) {
+            lastPartialWrite = now
+            prefs.edit().putString("wake_heard", t).putLong("wake_heard_time", now).apply()
+        }
+        if (t != wakeWord()) return
+        val sens = prefs.getString("wake_sens", "normal")
+        if (sens == "strict") return
+        val playing = (getSystemService(AUDIO_SERVICE) as AudioManager).isMusicActive
+        if (playing && sens != "loose") return
+        if (now - lastWakeAt < 2000) return
+        prefs.edit().putString("wake_debug", "heard \"$t\" (fast path)\n=> WOKE").apply()
+        lastWakeAt = now
+        mode = Mode.IDLE
+        worker.execute { startCommand() }
     }
 
     // The wake word is fixed: "luna".
@@ -333,6 +378,7 @@ class LunaService : Service() {
         val word = wakeWord()
         val prefs = getSharedPreferences("luna", MODE_PRIVATE)
         if (text.isBlank() || text == "[unk]") return
+        prefs.edit().putString("wake_heard", text).putLong("wake_heard_time", System.currentTimeMillis()).apply()
         if (!text.contains(word)) {
             // Something else was heard (a decoy word). Remember it so you can see it in the app.
             prefs.edit().putString("wake_other", text).apply()
@@ -601,6 +647,16 @@ class LunaService : Service() {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
+            .addAction(
+                Notification.Action.Builder(
+                    0, "Talk now",
+                    PendingIntent.getForegroundService(
+                        this, 7,
+                        Intent(this, LunaService::class.java).setAction(ACTION_TALK),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                ).build()
+            )
             .build()
 
     private fun updateNotification(text: String) {
@@ -611,6 +667,7 @@ class LunaService : Service() {
     companion object {
         private const val CHANNEL_ID = "luna_channel"
         private const val NOTIF_ID = 1
+        const val ACTION_TALK = "com.abhi.luna.TALK"
         private const val CONFIRM_GRAMMAR =
             "[\"yes\", \"yeah\", \"yep\", \"confirm\", \"send\", \"okay\", \"sure\", " +
                 "\"no\", \"nope\", \"cancel\", \"stop\", \"[unk]\"]"

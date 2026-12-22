@@ -149,6 +149,16 @@ class MainActivity : Activity() {
             }
         }
 
+        // Talk without the wake word (also a "Talk now" button in the Luna notification).
+        val talkButton = Button(this).apply {
+            text = "TALK NOW (no wake word)"
+            setOnClickListener {
+                startForegroundService(
+                    Intent(this@MainActivity, LunaService::class.java).setAction(LunaService.ACTION_TALK)
+                )
+            }
+        }
+
         val startButton = Button(this).apply {
             text = "START LUNA"
             setOnClickListener { startLuna() }
@@ -186,6 +196,7 @@ class MainActivity : Activity() {
         root.addView(wakeButton)
         root.addView(confirmButton)
         root.addView(brightnessButton)
+        root.addView(talkButton)
         root.addView(startButton)
         root.addView(stopButton)
 
@@ -195,6 +206,14 @@ class MainActivity : Activity() {
             addView(root)
         }
         setContentView(scroll)
+    }
+
+    private fun heardInfo(): String {
+        val t = prefs.getString("wake_heard", "") ?: ""
+        val at = prefs.getLong("wake_heard_time", 0L)
+        if (t.isEmpty() || at == 0L) return "nothing yet (is Luna started?)"
+        val secs = (System.currentTimeMillis() - at) / 1000
+        return "\"$t\" ${secs}s ago"
     }
 
     private fun confirmLabel() =
@@ -264,6 +283,7 @@ class MainActivity : Activity() {
             "accessibility: ${if (accessOn) "ON" else "off (needed to open apps)"}\n" +
             "command listening: ${if (prefs.getString("engine", "google") == "google") "Google (en-IN)" else "Vosk offline"}\n" +
             "background allowed: ${if (Reliability.isBatteryExempt(this)) "yes" else "NO (tap ALLOW LUNA IN BACKGROUND)"}\n\n" +
+            "wake engine heard: ${heardInfo()}\n" +
             "last wake check:\n${prefs.getString("wake_debug", "(none yet)")}\n" +
             "last other word heard: ${prefs.getString("wake_other", "(none)")}\n\n" +
             "last answer:\n${prefs.getString("last_answer", "(none yet)")}\n\n" +
