@@ -11,12 +11,26 @@ android {
         applicationId = "com.abhi.luna"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5"
+        // Goes up by itself with every GitHub build, so Android always sees a newer version.
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
+        versionName = "0.8"
 
         // Only include phone CPU types (keeps the APK smaller)
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    // Every build is signed with the SAME key (the file app/luna-debug.keystore).
+    // Android only lets an app update itself when the new version has the same signature.
+    // Without this, GitHub makes a new random key each time and updates fail with
+    // "app not installed". This is a personal debug key, not a secret.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("luna-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 
